@@ -1,12 +1,14 @@
 # Nowen Video User Guide
 
+When upgrading, keep the app storage and select `amd-cpu` for `amd` or `arm-cpu` for `arm`, and `jetson-orin` for `l4t`. Supply the new `profiles` explicitly when upgrading over the VOS API. Select the matching old Profile on rollback. Application APIs stay the same.
+
 In VOS, open **Application Management → App Drawer → V-Cine → API documentation**.
 
 Nowen Video is a self-hosted media service for organizing and playing your home video library.
 
 ## Installation & Access
 
-During installation, choose the profile matching your VOS host: `AMD64`, generic `ARM64`, or `l4t` for Jetson devices. After installation, open it from the VOS sidebar:
+During installation, choose the profile matching your VOS host: `AMD64`, generic `ARM64`, or `jetson-orin` for Jetson devices. After installation, open it from the VOS sidebar:
 
 ```text
 Nowen Video

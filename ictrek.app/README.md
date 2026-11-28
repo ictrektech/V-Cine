@@ -62,7 +62,7 @@ PACKAGE_VERSION=0.1.2 ./ictrek.app/scripts/package.sh
 ictrek.app/dist/nowen-video_${VERSION}_pull.tar
 ```
 
-包内为 pull 模式：只有一个 `docker-compose.yml`，含 `amd`、`arm`、`l4t` 三个 profile，镜像名写入包内 `.env`，不内嵌镜像归档。`l4t` profile 使用 `runtime: nvidia` + `privileged: true`（Jetson nvmpi 需要）。
+包内为 pull 模式：只有一个 `docker-compose.yml`，含 `amd-cpu`、`arm-cpu`、`jetson-orin` 三个 profile，镜像名写入包内 `.env`，不内嵌镜像归档。`jetson-orin` profile 使用 `runtime: nvidia` + `privileged: true`（Jetson nvmpi 需要）。
 
 ## Profiles
 

@@ -1,12 +1,14 @@
 # V-Cine 用户使用说明
 
+升级时沿用原应用存储，并为旧 `amd` 和 `arm` 分别选择 `amd-cpu` 和 `arm-cpu`。旧 `l4t` 选择 `jetson-orin`。通过 VOS API 升级时显式传入新 `profiles`。回退时选择旧版本对应选项。应用 API 保持一致。
+
 在 VOS 的「应用管理 → 应用抽屉 → V-Cine」分组中打开「API 文档」。
 
 V-Cine 是用于整理和播放家庭影音库的自托管媒体服务。
 
 ## 安装与访问
 
-安装时按 VOS 主机平台选择 profile：`AMD64` / 通用 `ARM64` / Jetson 设备使用 `l4t`。安装完成后，在 VOS 左侧导航进入：
+安装时按 VOS 主机平台选择 profile：`AMD64` / 通用 `ARM64` / Jetson 设备使用 `jetson-orin`。安装完成后，在 VOS 左侧导航进入：
 
 ```text
 V-Cine

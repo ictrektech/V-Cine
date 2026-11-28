@@ -80,12 +80,12 @@ services:
       timeout: 10s
       retries: 5
       start_period: 120s
-    profiles: ["amd"]
+    profiles: ["amd-cpu"]
 
   nowen-video-arm:
     <<: *nowen-video-base
     image: ${VCINE_VIDEO_ARM_IMAGE}
-    profiles: ["arm"]
+    profiles: ["arm-cpu"]
 
   # Jetson / L4T：使用 Dockerfile.l4t 构建的 l4t_${VERSION} 镜像，
   # nvmpi 需要 nvidia runtime + privileged。
@@ -94,7 +94,7 @@ services:
     image: ${VCINE_VIDEO_L4T_IMAGE}
     runtime: nvidia
     privileged: true
-    profiles: ["l4t"]
+    profiles: ["jetson-orin"]
 
 networks:
   vos_default:
