@@ -141,6 +141,8 @@ make build
 
 > **提示**：硬件加速 / 并发数 / 转码预设 / CPU 资源限制等参数已由系统启动时自动调优，不再暴露为配置项。
 
+VOS 部署中的视频分析模型管理默认连接 `http://v-scheduler:6005`，可通过 `VCINE_VIDEO_ANALYSIS_MODEL_HUB_API_URL` 设置其他地址。
+
 ### AI 提供商示例
 
 ```yaml
