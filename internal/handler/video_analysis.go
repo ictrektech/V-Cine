@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/config"
@@ -22,7 +26,9 @@ type VideoAnalysisHandler struct {
 	cfg     *config.Config
 	// ensureServices 惰性创建视频分析服务；可为 nil（测试场景）。
 	ensureServices service.EnsureServicesFn
-	logger         *zap.SugaredLogger
+	// computeScheduler 远程算力客户端；可为 nil（未配置）。
+	computeScheduler *service.ComputeSchedulerClient
+	logger           *zap.SugaredLogger
 }
 
 func NewVideoAnalysisHandler(service *service.VideoAnalysisService, worker *service.VideoAnalysisWorker, cfg *config.Config, logger *zap.SugaredLogger) *VideoAnalysisHandler {
@@ -32,6 +38,11 @@ func NewVideoAnalysisHandler(service *service.VideoAnalysisService, worker *serv
 // SetEnsureServices 注入视频分析服务延迟创建入口。
 func (h *VideoAnalysisHandler) SetEnsureServices(fn service.EnsureServicesFn) {
 	h.ensureServices = fn
+}
+
+// SetComputeScheduler 注入远程算力客户端（节点管理与部署使用）。
+func (h *VideoAnalysisHandler) SetComputeScheduler(scheduler *service.ComputeSchedulerClient) {
+	h.computeScheduler = scheduler
 }
 
 func (h *VideoAnalysisHandler) SubmitMedia(c *gin.Context) {
@@ -486,8 +497,10 @@ func sceneSearchMediaIDs(c *gin.Context) []string {
 // SearchScenes 搜索场景
 // q          文本查询（必需）
 // mode       检索目标：
-//            text  （默认）文搜文：查询文本 vs 场景描述文本 embedding
-//            image 文搜图：查询文本 vs 场景视觉 embedding（同一 SigLIP2 模型空间）
+//
+//	text  （默认）文搜文：查询文本 vs 场景描述文本 embedding
+//	image 文搜图：查询文本 vs 场景视觉 embedding（同一 SigLIP2 模型空间）
+//
 // limit      返回条数（默认 20，最大 100）
 // library_id 只检索该媒体库（可选）
 // media_id   只检索该影片（可选）
@@ -636,4 +649,431 @@ func (h *VideoAnalysisHandler) RunMissing(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "缺失阶段已补齐"})
+}
+
+// ==================== 远程算力（V-Scheduler /tasks）====================
+
+type computeSchedulerSettingsView struct {
+	Enabled        bool              `json:"enabled"`
+	BaseURL        string            `json:"base_url"`
+	TokenSet       bool              `json:"token_set"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	WorkerImages   map[string]string `json:"worker_images"`
+	// Available 表示进程内已有可用的调度器客户端。
+	Available bool `json:"available"`
+}
+
+type updateComputeSchedulerSettingsRequest struct {
+	Enabled        bool   `json:"enabled"`
+	BaseURL        string `json:"base_url"`
+	Token          string `json:"token"`
+	ClearToken     bool   `json:"clear_token"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+	// WorkerImages 传非 null 时整体替换默认镜像映射；省略保持原值。
+	WorkerImages map[string]string `json:"worker_images"`
+}
+
+func computeSchedulerView(cfg config.ComputeSchedulerConfig, available bool) computeSchedulerSettingsView {
+	return computeSchedulerSettingsView{
+		Enabled:        cfg.Enabled,
+		BaseURL:        cfg.BaseURL,
+		TokenSet:       strings.TrimSpace(cfg.Token) != "",
+		TimeoutSeconds: cfg.TimeoutSeconds,
+		WorkerImages:   cfg.WorkerImages,
+		Available:      available,
+	}
+}
+
+// GetComputeSchedulerSettings 返回远程算力配置（token 只回报是否已设置）。
+func (h *VideoAnalysisHandler) GetComputeSchedulerSettings(c *gin.Context) {
+	cfg := h.cfg.ComputeSchedulerSnapshot()
+	c.JSON(http.StatusOK, gin.H{"data": computeSchedulerView(cfg, h.computeScheduler != nil)})
+}
+
+// UpdateComputeSchedulerSettings 保存远程算力配置并立即生效。
+func (h *VideoAnalysisHandler) UpdateComputeSchedulerSettings(c *gin.Context) {
+	var req updateComputeSchedulerSettingsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "配置格式错误"})
+		return
+	}
+
+	current := h.cfg.ComputeSchedulerSnapshot()
+	updated := current
+	updated.Enabled = req.Enabled
+	updated.BaseURL = strings.TrimSpace(req.BaseURL)
+	if req.TimeoutSeconds > 0 {
+		updated.TimeoutSeconds = req.TimeoutSeconds
+	}
+	if req.WorkerImages != nil {
+		updated.WorkerImages = map[string]string{}
+		for profile, image := range req.WorkerImages {
+			profile = strings.TrimSpace(profile)
+			image = strings.TrimSpace(image)
+			if profile != "" && image != "" {
+				updated.WorkerImages[profile] = image
+			}
+		}
+	}
+	switch {
+	case req.ClearToken:
+		updated.Token = ""
+	case strings.TrimSpace(req.Token) != "":
+		updated.Token = strings.TrimSpace(req.Token)
+	}
+
+	if updated.Enabled {
+		if updated.BaseURL == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "启用远程算力需要填写调度器地址"})
+			return
+		}
+	}
+
+	// 先校验地址，避免配置已落盘但运行时热更新失败。
+	probe, err := service.NewComputeSchedulerClient(updated, nil)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "调度器地址无效: " + err.Error()})
+		return
+	}
+
+	if err := h.cfg.UpdateComputeSchedulerConfig(func(cfg *config.ComputeSchedulerConfig) {
+		*cfg = updated
+	}); err != nil {
+		respondErr(c, http.StatusInternalServerError, "保存配置失败", err)
+		return
+	}
+
+	if h.computeScheduler == nil {
+		h.computeScheduler = probe
+	} else if err := h.computeScheduler.Update(updated); err != nil {
+		respondErr(c, http.StatusInternalServerError, "热更新调度器配置失败", err)
+		return
+	}
+
+	// 首次开启远程算力且视频分析已启用时，动态拉起服务。
+	// 承载客户端在服务启动时创建并注入，热更新用的是同一个对象。
+	if h.service == nil && updated.Enabled && h.cfg.VideoAnalysisSnapshot().Enabled && h.ensureServices != nil {
+		if svc, worker := h.ensureServices(); svc != nil {
+			h.service, h.worker = svc, worker
+		}
+	}
+	c.Status(http.StatusOK)
+}
+
+// ComputeNodes 节点管理面板：节点清单、部署、授权与镜像。
+//
+// 一次性返回渲染表格所需的全部数据；单项失败只记在对应字段，不整体失败。
+func (h *VideoAnalysisHandler) ComputeNodes(c *gin.Context) {
+	if h.computeScheduler == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "远程算力未配置：请先填写调度器地址与 token 并保存"})
+		return
+	}
+	cfg := h.computeScheduler.Config()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(maxInt(cfg.TimeoutSeconds, 5))*time.Second)
+	defer cancel()
+
+	payload := gin.H{
+		"app_id":  cfg.AppID,
+		"images":  cfg.WorkerImages,
+		"nodes":   []any{},
+		"workers": []any{},
+		"access":  nil,
+	}
+	if nodes, err := h.computeScheduler.ManagedNodes(ctx); err == nil {
+		payload["nodes"] = nodes
+	} else {
+		payload["nodes_error"] = computeErrorMessage(err)
+	}
+	if deployments, err := h.computeScheduler.Deployments(ctx); err == nil {
+		// 行内展示每个部署已登记的 executor，供「设为场景检测/结构化」使用。
+		rows := make([]gin.H, 0, len(deployments))
+		for _, deployment := range deployments {
+			if deployment.State == "removed" || deployment.State == "deleting" {
+				// removed/deleting 都没有可操作的容器：removed 已删干净，
+				// deleting 正在删。留着只会让人重复点「删除」或「启动」。
+				continue
+			}
+			row := gin.H{
+				"id": deployment.ID, "target_id": deployment.TargetID, "target_kind": deployment.TargetKind,
+				"host": deployment.Host, "profile": deployment.Profile, "image": deployment.Image,
+				"state": deployment.State, "endpoint": deployment.Endpoint, "last_error": deployment.LastError,
+				"executors": []any{},
+			}
+			if executors, eerr := h.computeScheduler.DeploymentExecutors(ctx, deployment.ID); eerr == nil {
+				row["executors"] = executors
+			}
+			rows = append(rows, row)
+		}
+		payload["workers"] = rows
+	} else {
+		payload["workers_error"] = computeErrorMessage(err)
+	}
+	if access, err := h.computeScheduler.Access(ctx, cfg.AppID); err == nil {
+		payload["access"] = access
+	} else {
+		payload["access_error"] = computeErrorMessage(err)
+	}
+	c.JSON(http.StatusOK, gin.H{"data": payload})
+}
+
+// DeployComputeWorker 在指定节点部署本应用的 Worker。
+func (h *VideoAnalysisHandler) DeployComputeWorker(c *gin.Context) {
+	if h.computeScheduler == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "远程算力未配置：请先填写调度器地址与 token 并保存"})
+		return
+	}
+	var req struct {
+		NodeID  string `json:"node_id"`
+		Target  string `json:"target_kind"`
+		Profile string `json:"profile"`
+		Image   string `json:"image"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+		return
+	}
+	nodeID := strings.TrimSpace(req.NodeID)
+	profile := strings.TrimSpace(req.Profile)
+	if nodeID == "" || profile == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少节点或硬件 Profile"})
+		return
+	}
+	cfg := h.computeScheduler.Config()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(maxInt(cfg.TimeoutSeconds, 5))*time.Second)
+	defer cancel()
+	// 已安装应用在 Compose 声明 x-v-scheduler-backend-images 时，镜像清单与
+	// 「自动访问」都由调度器下发；只有自动访问才能使用私有通道模式。
+	access, accessErr := h.computeScheduler.Access(ctx, cfg.AppID)
+	channelMode := accessErr == nil && access != nil && access.Automatic
+	image := strings.TrimSpace(req.Image)
+	if image == "" {
+		image = strings.TrimSpace(cfg.WorkerImages[profile])
+	}
+	if image == "" && access != nil {
+		image = strings.TrimSpace(access.Images[profile])
+	}
+	if image == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "尚未配置 worker 镜像：请在 v-cine 配置 worker_images，或在 V-Scheduler 授权本应用该 Profile 的镜像"})
+		return
+	}
+	if err := service.ValidateWorkerImage(image); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	kind := strings.TrimSpace(req.Target)
+	if kind == "" {
+		kind = "ssh"
+	}
+	deployment, err := h.computeScheduler.CreateDeployment(ctx, service.ComputeDeploymentInput{
+		RequestKey:    workerRequestKey(nodeID, profile),
+		TargetKind:    kind,
+		TargetID:      nodeID,
+		Profile:       profile,
+		Image:         image,
+		ContainerPort: cfg.WorkerContainerPort,
+		ChannelMode:   channelMode,
+	})
+	if err != nil {
+		c.JSON(computeStatusOf(err), gin.H{"error": computeErrorMessage(err)})
+		return
+	}
+	// 部署即启动：调度器会自动拉起 pending，落到 failed/stopped 时重试一次，
+	// 然后等它离开 pending，避免界面先显示「未启动」再要求点一次「启动」。
+	if deployment.State == "failed" || deployment.State == "stopped" {
+		if err := h.computeScheduler.StartDeployment(ctx, deployment.ID); err != nil {
+			c.JSON(computeStatusOf(err), gin.H{"error": computeErrorMessage(err)})
+			return
+		}
+		if latest, err := h.computeScheduler.Deployment(ctx, deployment.ID); err == nil {
+			deployment = latest
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": h.settleDeployment(ctx, deployment)})
+}
+
+// computeSettleInterval 部署后读取状态的间隔；总等待约 8×间隔。
+const computeSettleInterval = 500 * time.Millisecond
+
+// settleDeployment 按短间隔读取部署状态，直到离开 pending 或超时。
+//
+// 容器起不来时调度器会把状态改成 failed 并写入 last_error，
+// 这里尽早把它读回来，界面就能直接显示原因。
+func (h *VideoAnalysisHandler) settleDeployment(ctx context.Context, deployment *service.ComputeDeployment) *service.ComputeDeployment {
+	for attempt := 0; attempt < 8 && deployment.State == "pending"; attempt++ {
+		select {
+		case <-ctx.Done():
+			return deployment
+		case <-time.After(computeSettleInterval):
+		}
+		latest, err := h.computeScheduler.Deployment(ctx, deployment.ID)
+		if err != nil {
+			return deployment
+		}
+		deployment = latest
+	}
+	return deployment
+}
+
+// CheckComputeWorker 刷新一个部署的状态。
+func (h *VideoAnalysisHandler) CheckComputeWorker(c *gin.Context) {
+	if h.computeScheduler == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "远程算力未配置"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(maxInt(h.computeScheduler.Config().TimeoutSeconds, 5))*time.Second)
+	defer cancel()
+	deployment, err := h.computeScheduler.Deployment(ctx, strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		c.JSON(computeStatusOf(err), gin.H{"error": computeErrorMessage(err)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": deployment})
+}
+
+// DeleteComputeWorker 删除部署并释放端口。
+func (h *VideoAnalysisHandler) DeleteComputeWorker(c *gin.Context) {
+	if h.computeScheduler == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "远程算力未配置"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(maxInt(h.computeScheduler.Config().TimeoutSeconds, 5))*time.Second)
+	defer cancel()
+	deployment, err := h.computeScheduler.RemoveDeployment(ctx, strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		c.JSON(computeStatusOf(err), gin.H{"error": computeErrorMessage(err)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": deployment})
+}
+
+// workerRequestKey 生成部署幂等键。
+//
+// 末尾带随机后缀：removed 是终态，同一 request_key 重放只会返回那条旧记录
+// （调度器按 request_key 去重），不会真的重新部署。
+func workerRequestKey(nodeID, profile string) string {
+	raw := "v-cine-" + nodeID + "-" + profile
+	cleaned := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, raw)
+	suffix := "-" + randomHex(4)
+	// identifier 上限 96，后缀必须保留。
+	if max := 96 - len(suffix); len(cleaned) > max {
+		cleaned = cleaned[:max]
+	}
+	return cleaned + suffix
+}
+
+// randomHex 返回 2*n 位小写十六进制随机串。
+func randomHex(n int) string {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		// 随机源不可用时退回时间戳，保证键仍唯一。
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(buf)
+}
+
+// computeStatusOf 把调度器错误映射成 HTTP 状态。
+func computeStatusOf(err error) int {
+	if e, ok := err.(*service.ComputeSchedulerError); ok {
+		switch e.StatusCode {
+		case http.StatusConflict:
+			return http.StatusConflict
+		case http.StatusNotFound:
+			return http.StatusNotFound
+		case http.StatusForbidden, http.StatusUnauthorized:
+			return http.StatusForbidden
+		case http.StatusUnprocessableEntity:
+			return http.StatusBadRequest
+		}
+	}
+	return http.StatusBadGateway
+}
+
+// computeErrorMessage 返回可读错误（优先用提示文案）。
+func computeErrorMessage(err error) string {
+	if e, ok := err.(*service.ComputeSchedulerError); ok {
+		if hint := e.Hint(); hint != "" {
+			return hint
+		}
+	}
+	return err.Error()
+}
+
+// StartComputeWorker 启动/重试本应用在 V-Scheduler 上的 Worker 部署。
+func (h *VideoAnalysisHandler) StartComputeWorker(c *gin.Context) {
+	h.changeComputeWorker(c, true)
+}
+
+// StopComputeWorker 停止本应用在 V-Scheduler 上的 Worker 部署。
+func (h *VideoAnalysisHandler) StopComputeWorker(c *gin.Context) {
+	h.changeComputeWorker(c, false)
+}
+
+func (h *VideoAnalysisHandler) changeComputeWorker(c *gin.Context, start bool) {
+	if h.computeScheduler == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "远程算力未配置：请先填写调度器地址与 token 并保存"})
+		return
+	}
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少部署 ID"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(maxInt(h.computeScheduler.Config().TimeoutSeconds, 5))*time.Second)
+	defer cancel()
+	var err error
+	if start {
+		err = h.computeScheduler.StartDeployment(ctx, id)
+	} else {
+		err = h.computeScheduler.StopDeployment(ctx, id)
+	}
+	if err != nil {
+		status := http.StatusBadGateway
+		message := err.Error()
+		if e, ok := err.(*service.ComputeSchedulerError); ok {
+			switch e.StatusCode {
+			case http.StatusConflict:
+				status = http.StatusConflict
+			case http.StatusNotFound:
+				status = http.StatusNotFound
+			case http.StatusForbidden, http.StatusUnauthorized:
+				status = http.StatusForbidden
+			}
+			message = e.Hint()
+		}
+		c.JSON(status, gin.H{"error": message})
+		return
+	}
+	c.Status(http.StatusOK)
+}
+
+// computeClientForRequest 用请求覆盖项或已保存配置构造一次性客户端。
+func (h *VideoAnalysisHandler) computeClientForRequest(c *gin.Context, req updateComputeSchedulerSettingsRequest) (*service.ComputeSchedulerClient, bool) {
+	cfg := h.cfg.ComputeSchedulerSnapshot()
+	if strings.TrimSpace(req.BaseURL) != "" {
+		cfg.BaseURL = strings.TrimSpace(req.BaseURL)
+	}
+	if req.TimeoutSeconds > 0 {
+		cfg.TimeoutSeconds = req.TimeoutSeconds
+	}
+	if strings.TrimSpace(req.Token) != "" {
+		cfg.Token = strings.TrimSpace(req.Token)
+	}
+	client, err := service.NewComputeSchedulerClient(cfg, nil)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "调度器地址无效: " + err.Error()})
+		return nil, false
+	}
+	return client, true
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

@@ -192,6 +192,7 @@ func NewHandlers(services *service.Services, repos *repository.Repositories, cfg
 
 	// 视频分析延迟创建入口。
 	h.VideoAnalysis.SetEnsureServices(services.EnsureVideoAnalysis)
+	h.VideoAnalysis.SetComputeScheduler(services.ComputeScheduler)
 
 	return h
 }

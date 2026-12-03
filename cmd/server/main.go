@@ -1003,6 +1003,16 @@ func main() {
 		admin.GET("/video-analysis/health", handlers.VideoAnalysis.GetHealth)
 		admin.GET("/video-analysis/settings", handlers.VideoAnalysis.GetSettings)
 		admin.PUT("/video-analysis/settings", handlers.VideoAnalysis.UpdateSettings)
+		// 远程算力（V-Scheduler /tasks）：配置、连通性测试
+		admin.GET("/video-analysis/compute-scheduler", handlers.VideoAnalysis.GetComputeSchedulerSettings)
+		admin.PUT("/video-analysis/compute-scheduler", handlers.VideoAnalysis.UpdateComputeSchedulerSettings)
+		admin.POST("/video-analysis/compute-scheduler/workers/:id/start", handlers.VideoAnalysis.StartComputeWorker)
+		admin.POST("/video-analysis/compute-scheduler/workers/:id/stop", handlers.VideoAnalysis.StopComputeWorker)
+		// 节点管理面板：节点/部署清单、部署、检查、删除
+		admin.GET("/video-analysis/compute-scheduler/nodes", handlers.VideoAnalysis.ComputeNodes)
+		admin.POST("/video-analysis/compute-scheduler/nodes/deploy", handlers.VideoAnalysis.DeployComputeWorker)
+		admin.POST("/video-analysis/compute-scheduler/nodes/:id/check", handlers.VideoAnalysis.CheckComputeWorker)
+		admin.DELETE("/video-analysis/compute-scheduler/nodes/:id", handlers.VideoAnalysis.DeleteComputeWorker)
 		admin.POST("/video-analysis/cleanup", handlers.VideoAnalysis.Cleanup)
 		admin.GET("/video-analysis/scenes/search", handlers.VideoAnalysis.SearchScenes)
 		admin.GET("/video-analysis/tasks/:id/scenes", handlers.VideoAnalysis.ListScenesByTask)
