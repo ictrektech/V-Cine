@@ -151,6 +151,7 @@ export default function AdminOverview({ systemInfo, sysSettings, libraries, user
     { id: 'users', icon: <Users size={18} className="text-emerald-400/70" />, titleKey: 'admin.ovCardUsers', descKey: 'admin.ovCardUsersDesc', state: 'configured', value: userValue },
     { id: 'logs', icon: <FileText size={18} className="text-sky-400/70" />, titleKey: 'admin.ovCardLogs', descKey: 'admin.ovCardLogsDesc', state: 'configured', value: logValue },
     { id: 'dashboard', icon: <Activity size={18} className="text-cyan-400/70" />, titleKey: 'admin.ovCardDashboard', descKey: 'admin.ovCardDashboardDesc', state: 'configured', value: t('admin.ovView') },
+    { id: 'nodes', icon: <Server size={18} className="text-fuchsia-400/70" />, titleKey: 'admin.ovCardNodes', descKey: 'admin.ovCardNodesDesc', state: 'configured', value: t('admin.ovView') },
   ]
 
   // 按 id 查卡片，避免下标耦合 —— 在数组中间插卡时分组自动保持正确
@@ -196,6 +197,7 @@ export default function AdminOverview({ systemInfo, sysSettings, libraries, user
         <h2 className="mb-3 px-1 text-xs font-bold uppercase tracking-[0.15em]" style={{ color: 'var(--text-tertiary)' }}>{t('admin.ovSecOps')}</h2>
         <div className="grid gap-2 sm:grid-cols-2">
           <Card card={cardById.dashboard} onClick={() => onOpenDrawer('dashboard')} />
+          <Card card={cardById.nodes} onClick={() => onOpenDrawer('compute-nodes')} />
         </div>
       </section>
 

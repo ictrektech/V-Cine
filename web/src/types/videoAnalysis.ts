@@ -107,6 +107,81 @@ export interface VideoAnalysisSettings {
   describe_enabled: boolean
 }
 
+export interface VideoAnalysisWorker {
+  id: string
+  target_kind: string
+  target_id: string
+  host: string
+  profile: string
+  image: string
+  state: string
+  endpoint: string
+  last_error: string
+}
+
+export interface VideoAnalysisComputeNode {
+  id: string
+  name: string
+  hostname: string
+  address: string
+  status: string
+  connection_error: string
+  profile: string
+  detected_profile: string
+  compatible_profiles: string[]
+  gpu_model: string
+  arch: string
+}
+
+export interface VideoAnalysisWorkerExecutor {
+  model_id: string
+  executor_id: string
+  node_id: string
+  profile: string
+  task_type: string
+}
+
+export interface VideoAnalysisWorkerRow {
+  id: string
+  target_id: string
+  target_kind: string
+  host: string
+  profile: string
+  image: string
+  state: string
+  endpoint: string
+  last_error: string
+  executors: VideoAnalysisWorkerExecutor[]
+}
+
+export interface VideoAnalysisComputeNodesPayload {
+  app_id: string
+  images: Record<string, string>
+  nodes: VideoAnalysisComputeNode[]
+  nodes_error?: string
+  workers: VideoAnalysisWorkerRow[]
+  workers_error?: string
+  access?: {
+    automatic: boolean
+    images: Record<string, string>
+    repositories?: string[]
+    targets?: unknown[]
+  } | null
+  access_error?: string
+}
+
+export interface VideoAnalysisComputeSchedulerSettings {
+  enabled: boolean
+  base_url: string
+  /** token 只回报是否已设置，永不回传明文 */
+  token_set: boolean
+  timeout_seconds: number
+  /** 按 Profile 的默认 Worker 镜像 */
+  worker_images: Record<string, string>
+  /** 进程内是否已有可用客户端 */
+  available: boolean
+}
+
 export interface VideoAnalysisHealthInfo {
   enabled: boolean
   available: boolean

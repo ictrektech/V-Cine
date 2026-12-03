@@ -2,6 +2,9 @@ import api from './client'
 import type {
   VideoAnalysisBatchResult,
   VideoAnalysisDetailedStats,
+  VideoAnalysisComputeNodesPayload,
+  VideoAnalysisWorkerRow,
+  VideoAnalysisComputeSchedulerSettings,
   VideoAnalysisHealthInfo,
   VideoAnalysisResult,
   VideoAnalysisSettings,
@@ -51,6 +54,36 @@ export const videoAnalysisApi = {
 
   updateSettings: (data: VideoAnalysisSettings) =>
     api.put('/admin/video-analysis/settings', data),
+
+  getComputeScheduler: () =>
+    api.get<{ data: VideoAnalysisComputeSchedulerSettings }>('/admin/video-analysis/compute-scheduler'),
+
+  updateComputeScheduler: (data: {
+    enabled: boolean
+    base_url: string
+    token?: string
+    clear_token?: boolean
+    timeout_seconds?: number
+    worker_images?: Record<string, string>
+  }) => api.put('/admin/video-analysis/compute-scheduler', data),
+
+  computeNodes: () =>
+    api.get<{ data: VideoAnalysisComputeNodesPayload }>('/admin/video-analysis/compute-scheduler/nodes'),
+
+  deployComputeNode: (data: { node_id: string; target_kind?: string; profile: string; image?: string }) =>
+    api.post<{ data: VideoAnalysisWorkerRow }>('/admin/video-analysis/compute-scheduler/nodes/deploy', data),
+
+  checkComputeNode: (id: string) =>
+    api.post<{ data: VideoAnalysisWorkerRow }>(`/admin/video-analysis/compute-scheduler/nodes/${encodeURIComponent(id)}/check`),
+
+  deleteComputeNode: (id: string) =>
+    api.delete(`/admin/video-analysis/compute-scheduler/nodes/${encodeURIComponent(id)}`),
+
+  startComputeWorker: (id: string) =>
+    api.post(`/admin/video-analysis/compute-scheduler/workers/${encodeURIComponent(id)}/start`),
+
+  stopComputeWorker: (id: string) =>
+    api.post(`/admin/video-analysis/compute-scheduler/workers/${encodeURIComponent(id)}/stop`),
 
   getResult: (mediaId: string, taskId?: string) =>
     api.get<{ data: VideoAnalysisResult }>(`/media/${mediaId}/video-analysis`, { params: taskId ? { task_id: taskId } : undefined }),

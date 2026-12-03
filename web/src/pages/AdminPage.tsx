@@ -23,9 +23,10 @@ import AdminOverview from '@/components/admin/AdminOverview'
 import SetupAdvisor from '@/components/admin/SetupAdvisor'
 import PlaybackDrawer from '@/components/admin/PlaybackDrawer'
 import VideoAnalysisDrawer from '@/components/admin/VideoAnalysisDrawer'
+import ComputeNodesDrawer from '@/components/admin/ComputeNodesDrawer'
 
 // 概览页状态卡对应的全部 Drawer
-const DRAWER_IDS = ['metadata', 'playback', 'ai', 'ai-providers', 'storage', 'strm', 'users', 'logs', 'dashboard', 'video-analysis'] as const
+const DRAWER_IDS = ['metadata', 'playback', 'ai', 'ai-providers', 'storage', 'strm', 'users', 'logs', 'dashboard', 'video-analysis', 'compute-nodes'] as const
 type DrawerId = (typeof DRAWER_IDS)[number]
 
 export default function AdminPage() {
@@ -65,11 +66,12 @@ export default function AdminPage() {
   // AI 抽屉关闭时自增：通知首页状态卡重新拉取 AI 状态（避免显示过期的开启状态）
   const [aiStatusRefresh, setAiStatusRefresh] = useState(0)
 
-  // 支持从文件管理页跳转直达视频分析设置
+  // 支持从其他页面（文件管理、节点管理等）通过 ?drawer=<id> 直达抽屉
   useEffect(() => {
-    if (searchParams.get('drawer') === 'video-analysis') {
-      setActiveDrawer('video-analysis')
-    }
+    const id = searchParams.get('drawer')
+    if (!id) return
+    const matched = DRAWER_IDS.find((d) => d === id)
+    if (matched) setActiveDrawer(matched)
   }, [searchParams])
 
   // 扫描完成后刷新媒体库列表
@@ -236,6 +238,7 @@ export default function AdminPage() {
           setDrawerTarget(null)
         }}
       />
+      <ComputeNodesDrawer open={activeDrawer === 'compute-nodes'} onOpenChange={(open) => { if (!open) closeDrawer() }} />
       <StorageDrawer open={activeDrawer === 'storage'} onOpenChange={(open) => { if (!open) closeDrawer() }} />
       <STRMDrawer open={activeDrawer === 'strm'} onOpenChange={(open) => { if (!open) closeDrawer() }} />
       <UsersDrawer open={activeDrawer === 'users'} onOpenChange={(open) => { if (!open) closeDrawer() }} users={users} setUsers={setUsers} />

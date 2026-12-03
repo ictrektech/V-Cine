@@ -227,6 +227,8 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
 
               <Separator />
 
+              <Separator />
+
               {/* 功能开关 */}
               <section aria-disabled={gated} className={cn('space-y-3 transition-opacity', gated && 'pointer-events-none opacity-50')}>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">{t('va.featuresTitle')}</h3>
