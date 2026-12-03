@@ -11,7 +11,6 @@
 #     adult_scraper 开关、JWT secret）；写在 config/*.yaml 里的值会覆盖 env
 #   - 容器内 WORKDIR=/app，相对路径 data_dir=./data 等解析为 /app/data
 # ============================================================
-version: "3.8"
 
 services:
   nowen-video:

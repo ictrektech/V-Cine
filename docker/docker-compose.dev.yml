@@ -5,8 +5,6 @@
 #   - 源码挂载到 /app，改代码后 make dev 重启即生效
 #   - ffmpeg 烧进镜像层、Go 缓存走命名卷 → 容器重建（down/up）不重装、不重下
 # ============================================================
-version: "3.8"
-
 services:
   nowen-video:
     # dev 镜像（ffmpeg 在镜像层）见 docker/Dockerfile.dev；up 时缺镜像自动构建
@@ -17,8 +15,8 @@ services:
     image: ${DEV_IMAGE:-nowen-video-dev}
     working_dir: /app
     entrypoint: ["sh", "/app/scripts/dev-entrypoint.sh"]
-    ports: !reset null
-    ports:
+    # !override：用本文件的端口映射替代 base 的 "${VCINE_PORT}:8080"，不再追加
+    ports: !override
       # 容器内 air 监听 38080（config/app.yaml）；宿主端口与 base 共用 NOWEN_PORT
       - "${NOWEN_PORT:-38080}:38080"
     volumes:
@@ -36,8 +34,8 @@ services:
       # 与上方命名卷路径对齐
       - GOMODCACHE=/go/pkg/mod
       - GOCACHE=/root/.cache/go-build
-    healthcheck: !reset null
-    healthcheck:
+    # !override：用下方 healthcheck 替代 base 的（base 探 8080，dev 容器监听 38080）
+    healthcheck: !override
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:38080/api/health || exit 1"]
       interval: 30s
       timeout: 10s

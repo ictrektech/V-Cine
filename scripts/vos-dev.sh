@@ -20,7 +20,7 @@
 #
 # 可覆盖的环境变量：
 #   VOS_DEV_PORT(38086)  VOS_HOST_GW_IP(172.17.0.1)  VOS_PGV_PORT(25432)
-#   VOS_TRAEFIK_CONTAINER(traefik)  VOS_APP_MATCH(name=nowen-video-amd)
+#   VOS_TRAEFIK_CONTAINER(traefik)  VOS_APP_MATCH(name=nowen-video-(amd|l4t))
 #   VOS_DEV_CONTAINER(nowen-video-dev)
 #   VOS_DEV_WEB(1)                  1=前端跑 vite dev server；0=改用 web/dist-vos 产物（保真）
 #   VOS_DEV_WEB_PORT(38087)         vite dev server 宿主端口
@@ -41,7 +41,9 @@ TRAEFIK_CONTAINER="${VOS_TRAEFIK_CONTAINER:-traefik}"
 ROUTE_DIR="${VOS_TRAEFIK_DYNAMIC_DIR:-/etc/traefik/dynamic-conf}"   # traefik 容器内路径
 ROUTE_FILE="${ROUTE_DIR}/${APP_ID}.dev.yml"
 ROUTE_TMPL="docker/vos-dev/traefik.dev.yml.tmpl"            # 两种模式共用，上游/标记头由脚本渲染
-APP_MATCH="${VOS_APP_MATCH:-name=nowen-video-amd}"                 # 平台安装的 v-cine 容器
+# 平台安装的 v-cine 容器：amd（x86 NVENC 镜像）、l4t（Jetson arm64 镜像）都命中，
+# 正则不含 dev → 不会误命中本仓库的 nowen-video-dev 容器
+APP_MATCH="${VOS_APP_MATCH:-name=nowen-video-(amd|l4t)}"          # 平台安装的 v-cine 容器
 DEV_CONTAINER="${VOS_DEV_CONTAINER:-nowen-video-dev}"              # 本仓库 vos-dev 容器名
 WEB_DIST="dist-vos"
 ENV_FILE=".env.dev"
@@ -57,6 +59,10 @@ COMPOSE_FILES=(
   -f docker/docker-compose.dev.yml
   -f docker/docker-compose.vos-dev.yml
 )
+# Jetson（L4T）上 GPU 设备请求会被 runtime 拒绝，改用 runtime: nvidia
+if [ -f /etc/nv_tegra_release ]; then
+  COMPOSE_FILES+=(-f docker/docker-compose.l4t.yml)
+fi
 
 compose() {
   docker compose "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE" "$@"

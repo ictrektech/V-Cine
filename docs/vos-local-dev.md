@@ -162,8 +162,21 @@ docker network connect --alias nowen-video-dev nowen-video-dev vos_default
 | `VOS_DEV_DB_HOST` | `172.17.0.1` | 设为 `pgv` 即用网络别名连库 |
 | `VOS_DEV_DB_NAME` | `nowen_video` | 默认与平台应用共用同一个库 |
 | `VOS_TRAEFIK_CONTAINER` | `traefik` | 平台 Traefik 容器名 |
-| `VOS_APP_MATCH` | `name=nowen-video-amd` | 平台已安装应用容器筛选条件 |
+| `VOS_APP_MATCH` | `name=nowen-video-(amd|l4t)` | 平台已安装应用容器筛选条件（amd=x86 NVENC 镜像，l4t=Jetson 镜像） |
 | `VOS_DEV_HEALTH_TIMEOUT` | `300` | 等 dev 容器就绪的秒数（air 首次编译慢） |
+
+### Jetson（L4T / arm64，如 Orin NX）
+
+dev 镜像在本机原生构建（`ubuntu:22.04` + `golang:1.25-alpine` 都是多架构），不需要 `--platform` 参数。
+
+两项自动处理，无需手工传参：
+
+- GPU：宿主存在 `/etc/nv_tegra_release` 时自动叠加 `docker/docker-compose.l4t.yml`，用 `runtime: nvidia` 替掉 GPU 设备请求。
+  L4T 的 runtime 不支持 compose 的 `deploy.resources.reservations.devices`，直接启动会报 `invoking the NVIDIA Container Runtime Hook directly ... is not supported`。
+- 挂载复用：`VOS_APP_MATCH` 默认正则同时命中 `-amd` 与 `-l4t` 容器，媒体库与授权目录随之复用。
+
+硬件编码未验证：dev 镜像的 jellyfin-ffmpeg 在 Jetson 上 `h264_nvenc` 打不开（`Operation not permitted`）；
+Jetson 生产镜像走的是 nvmpi（`docker/Dockerfile.l4t`）。dev 环境下转码只能走软件编码。
 
 ## 方案二：本地安装包（验证平台安装/升级流程时用）
 

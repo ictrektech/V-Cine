@@ -23,6 +23,10 @@ IMAGE_URL  ?= $(REGISTRY)/$(IMAGE_NAME)
 COMPOSE := IMAGE_URL=$(IMAGE_URL) docker compose -f docker/docker-compose.yml
 # 开发叠加 dev.yml：容器内 go run（改代码重启即生效，免每次重建镜像）
 DEV_COMPOSE := $(COMPOSE) -f docker/docker-compose.dev.yml
+# Jetson（L4T）上 GPU 设备请求会被 runtime 拒绝，改用 runtime: nvidia（见 docker-compose.l4t.yml）
+ifneq ($(wildcard /etc/nv_tegra_release),)
+DEV_COMPOSE += -f docker/docker-compose.l4t.yml
+endif
 
 DEV_ENV_FILE := .env.dev
 PROD_ENV_FILE := .env.prod

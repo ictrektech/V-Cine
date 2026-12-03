@@ -1,0 +1,20 @@
+# ============================================================
+# Jetson（L4T / arm64）覆盖，自动叠加在 docker-compose.yml 之上
+#
+# 原因：L4T 的 NVIDIA Container Runtime 不支持 compose 的 GPU 设备请求
+#   （deploy.resources.reservations.devices / docker --gpus，等同 CDI 设备注入），
+#   容器启动会报：
+#     invoking the NVIDIA Container Runtime Hook directly ... is not supported
+#     Please use the NVIDIA Container Runtime (e.g. specify the --runtime=nvidia flag)
+#   所以这里去掉设备请求，改用服务级 runtime: nvidia。
+#
+# 触发条件：宿主存在 /etc/nv_tegra_release（Jetson），见 Makefile 与 scripts/vos-dev.sh。
+# 非 Jetson 的 arm64（RK3588 等）不叠加本文件。
+# ============================================================
+services:
+  nowen-video:
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices: !reset null

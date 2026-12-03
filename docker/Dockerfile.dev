@@ -1,8 +1,8 @@
 # =============================================
-# 开发专用镜像（NVIDIA x86 · jellyfin-ffmpeg7 + Go + Air）
+# 开发专用镜像（jellyfin-ffmpeg7 + Go + Air）
 # 用于本地验证 NVENC 硬件加速；与生产 docker/Dockerfile 保持同一套 FFmpeg。
 # 不内置 CUDA：NVIDIA 驱动库由 NVIDIA Container Toolkit 在运行时注入。
-# 非 NVIDIA 开发机暂不适用；后续如需通用 dev 镜像再单独维护。
+# x86 上校验 h264_nvenc；arm64（Jetson NX）不校验，硬件编码需对照 docker/Dockerfile.l4t 的 nvmpi 方案。
 # 构建：make dev-build（或 docker build -f docker/Dockerfile.dev .）
 # =============================================
 
@@ -67,7 +67,10 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends jellyfin-ffmpeg7; \
     ln -sf /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/bin/ffmpeg; \
     ln -sf /usr/lib/jellyfin-ffmpeg/ffprobe /usr/bin/ffprobe; \
-    if ! ffmpeg -hide_banner -encoders | grep -q "h264_nvenc"; then \
+    # NVENC 断言只对 x86 有意义：jellyfin-ffmpeg 在 arm64 上虽然编进了 h264_nvenc，
+    # 但 Jetson 上运行时会失败（需 nvmpi，见 docker/Dockerfile.l4t），不应阻断 dev 构建
+    if [ "$(dpkg --print-architecture)" = "amd64" ] && \
+       ! ffmpeg -hide_banner -encoders | grep -q "h264_nvenc"; then \
         echo "ERROR: jellyfin-ffmpeg missing h264_nvenc (NVIDIA x86 dev 需要 NVENC)" >&2; exit 1; \
     fi; \
     rm -rf /var/lib/apt/lists/*; \
