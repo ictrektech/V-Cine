@@ -45,6 +45,10 @@ type videoAnalysisExternalClient interface {
 	ReleaseStructureJob(context.Context, string) error
 }
 
+// VideoAnalysisExternalClient 外部视频分析客户端。
+// 导出用于运行期切换执行路径（本地直连 ↔ 远程算力）。
+type VideoAnalysisExternalClient = videoAnalysisExternalClient
+
 type VideoAnalysisSubmitOptions struct {
 	Trigger             string
 	Force               bool

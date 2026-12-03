@@ -101,6 +101,8 @@ type Services struct {
 	AIRouter *AIRouter
 	// 视频分析延迟创建入口；幂等，返回 nil 表示配置未启用或无效。
 	EnsureVideoAnalysis EnsureServicesFn
+	// ComputeScheduler 远程算力（V-Scheduler `/tasks`）客户端；nil 表示未配置。
+	ComputeScheduler *ComputeSchedulerClient
 }
 
 // artworkWarmupLimit 单次扫描最多预热多少条封面；其余条目在首次被请求时按需生成
@@ -299,42 +301,55 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 	pulseService := NewPulseService(repos.Pulse, logger)
 	pulseService.SetWSHub(wsHub)
 
+	// 远程算力客户端：配置启用且地址合法时创建；否则保持 nil，视频分析走直连。
+	var computeScheduler *ComputeSchedulerClient
+	if computeCfg := cfg.ComputeSchedulerSnapshot(); computeCfg.Enabled || computeCfg.BaseURL != "" {
+		client, err := NewComputeSchedulerClient(computeCfg, nil)
+		if err != nil {
+			logger.Warnw("远程算力配置无效，视频分析保持直连", "error", err)
+		} else {
+			computeScheduler = client
+		}
+	}
+
 	svcs := &Services{
-		User:           NewUserService(repos.User, repos.AuditLog, cfg, logger),
-		Auth:           NewAuthService(repos.User, repos.InviteCode, repos.LoginLog, repos.AuditLog, cfg, logger),
-		Library:        libService,
-		Media:          NewMediaService(repos.Media, repos.Series, repos.WatchHistory, repos.Favorite, repos.Library, repos.PlaybackStats, cfg, logger),
-		Series:         NewSeriesService(repos.Series, repos.Media, logger),
-		Stream:         NewStreamService(repos.Media, repos.Series, transcoder, cfg, logger),
-		Transcode:      transcoder,
-		Metadata:       metadata,
-		Scanner:        scanner,
-		Playlist:       NewPlaylistService(repos.Playlist, logger),
-		Recommend:      recommendService,
-		Cast:           NewCastService(repos.Media, cfg, logger),
-		Bookmark:       NewBookmarkService(repos.Bookmark, repos.Media, logger),
-		Comment:        NewCommentService(repos.Comment, repos.Media, logger),
-		Danmaku:        NewDanmakuService(repos.Danmaku, repos.Media, logger),
-		Permission:     NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger),
-		FileWatcher:    fileWatcher,
-		NFO:            nfoService,
-		Stats:          statsService,
-		Webhook:        webhookService,
-		VFS:            vfsManager,
-		WebDAV:         webdavService,
-		RemoteStorage:  remoteStorageService,
-		WSHub:          wsHub,
-		AI:             aiService,
-		FileManager:    fileManager,
-		AIAssistant:    aiAssistant,
-		TheTVDB:        thetvdbService,
-		Fanart:         fanartService,
-		ProviderChain:  providerChain,
-		Notification:   notificationService,
-		SubtitleSearch: subtitleSearchService,
-		BatchMetadata:  batchMetadataService,
-		ImportExport:   importExportService,
-		EmbyCompat:     embyCompatService,
+		User: NewUserService(repos.User, repos.AuditLog, cfg, logger),
+		Auth: NewAuthService(repos.User, repos.InviteCode, repos.LoginLog, repos.AuditLog, cfg, logger),
+		// 远程算力（V-Scheduler /tasks）；nil 表示未配置，视频分析走直连。
+		ComputeScheduler: computeScheduler,
+		Library:          libService,
+		Media:            NewMediaService(repos.Media, repos.Series, repos.WatchHistory, repos.Favorite, repos.Library, repos.PlaybackStats, cfg, logger),
+		Series:           NewSeriesService(repos.Series, repos.Media, logger),
+		Stream:           NewStreamService(repos.Media, repos.Series, transcoder, cfg, logger),
+		Transcode:        transcoder,
+		Metadata:         metadata,
+		Scanner:          scanner,
+		Playlist:         NewPlaylistService(repos.Playlist, logger),
+		Recommend:        recommendService,
+		Cast:             NewCastService(repos.Media, cfg, logger),
+		Bookmark:         NewBookmarkService(repos.Bookmark, repos.Media, logger),
+		Comment:          NewCommentService(repos.Comment, repos.Media, logger),
+		Danmaku:          NewDanmakuService(repos.Danmaku, repos.Media, logger),
+		Permission:       NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger),
+		FileWatcher:      fileWatcher,
+		NFO:              nfoService,
+		Stats:            statsService,
+		Webhook:          webhookService,
+		VFS:              vfsManager,
+		WebDAV:           webdavService,
+		RemoteStorage:    remoteStorageService,
+		WSHub:            wsHub,
+		AI:               aiService,
+		FileManager:      fileManager,
+		AIAssistant:      aiAssistant,
+		TheTVDB:          thetvdbService,
+		Fanart:           fanartService,
+		ProviderChain:    providerChain,
+		Notification:     notificationService,
+		SubtitleSearch:   subtitleSearchService,
+		BatchMetadata:    batchMetadataService,
+		ImportExport:     importExportService,
+		EmbyCompat:       embyCompatService,
 		// V2
 		UserProfile:     userProfileService,
 		OfflineDownload: offlineDownloadService,
