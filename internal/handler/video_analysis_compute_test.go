@@ -22,6 +22,8 @@ type fakeSchedulerState struct {
 	DetailState string
 	// StartCalls 记录 start 被调用的次数。
 	StartCalls int
+	// Endpoint 是部署详情返回的地址，默认 http://node:42080。
+	Endpoint string
 }
 
 // fakeSchedulerForHandler 提供 executors / deployments / worker 操作，供管理接口测试使用。
@@ -36,6 +38,9 @@ func fakeSchedulerForHandler(t *testing.T, executors []map[string]any, opts ...*
 	}
 	if state.DetailState == "" {
 		state.DetailState = "running"
+	}
+	if state.Endpoint == "" {
+		state.Endpoint = "http://node:42080"
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/scheduler/api/v1")
@@ -67,7 +72,7 @@ func fakeSchedulerForHandler(t *testing.T, executors []map[string]any, opts ...*
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/backend-deployments/") && !strings.HasSuffix(path, "/models"):
 			id := strings.TrimPrefix(path, "/backend-deployments/")
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{
-				"id": id, "profile": "jetson-orin", "state": state.DetailState, "endpoint": "http://node:42080",
+				"id": id, "profile": "jetson-orin", "state": state.DetailState, "endpoint": state.Endpoint,
 			}})
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/backend-deployments/") && strings.HasSuffix(path, "/models"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{"items": []map[string]any{
@@ -524,5 +529,59 @@ func TestDeployComputeWorkerRetriesFailedDeployment(t *testing.T) {
 	}
 	if data["state"] != "running" {
 		t.Fatalf("state = %v, want running after the retry", data["state"])
+	}
+}
+
+func checkWorker(t *testing.T, r *gin.Engine, id string) ComputeWorkerCheck {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/compute-scheduler/nodes/"+id+"/check", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("check status = %d body = %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Check ComputeWorkerCheck `json:"check"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	return resp.Check
+}
+
+func TestCheckComputeWorkerProbesHealth(t *testing.T) {
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "mode": "v-cine-worker-v1"})
+	}))
+	t.Cleanup(worker.Close)
+
+	server := fakeSchedulerForHandler(t, nil, &fakeSchedulerState{Endpoint: worker.URL})
+	check := checkWorker(t, newDeployRequest(t, server, "localhost/v-cine-worker:dev"), "dep-1")
+
+	// 「检查」= 容器在跑 + Worker 应答：两项都成立才算有效。
+	if !check.OK || check.Reason != "ok" || check.Mode != "v-cine-worker-v1" {
+		t.Fatalf("check = %+v, want a valid worker", check)
+	}
+	if check.HTTPStatus != http.StatusOK {
+		t.Fatalf("http status = %d", check.HTTPStatus)
+	}
+}
+
+func TestCheckComputeWorkerReportsNotRunningAndUnreachable(t *testing.T) {
+	// 容器没在跑：不必探测，直接判定无效。
+	stopped := fakeSchedulerForHandler(t, nil, &fakeSchedulerState{DetailState: "failed"})
+	check := checkWorker(t, newDeployRequest(t, stopped, "localhost/v-cine-worker:dev"), "dep-1")
+	if check.OK || check.Reason != "not_running" || check.State != "failed" {
+		t.Fatalf("check = %+v, want not_running", check)
+	}
+
+	// 容器在跑但地址连不上：同样判定无效，并给出原因。
+	closed := fakeSchedulerForHandler(t, nil, &fakeSchedulerState{Endpoint: "http://127.0.0.1:1"})
+	check = checkWorker(t, newDeployRequest(t, closed, "localhost/v-cine-worker:dev"), "dep-1")
+	if check.OK || check.Reason != "unreachable" || check.Detail == "" {
+		t.Fatalf("check = %+v, want unreachable with a detail", check)
 	}
 }

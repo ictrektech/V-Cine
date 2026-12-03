@@ -4,6 +4,7 @@ import type {
   VideoAnalysisDetailedStats,
   VideoAnalysisComputeNodesPayload,
   VideoAnalysisWorkerRow,
+  VideoAnalysisWorkerCheck,
   VideoAnalysisComputeSchedulerSettings,
   VideoAnalysisHealthInfo,
   VideoAnalysisResult,
@@ -74,7 +75,9 @@ export const videoAnalysisApi = {
     api.post<{ data: VideoAnalysisWorkerRow }>('/admin/video-analysis/compute-scheduler/nodes/deploy', data),
 
   checkComputeNode: (id: string) =>
-    api.post<{ data: VideoAnalysisWorkerRow }>(`/admin/video-analysis/compute-scheduler/nodes/${encodeURIComponent(id)}/check`),
+    api.post<{ data: VideoAnalysisWorkerRow; check: VideoAnalysisWorkerCheck }>(
+      `/admin/video-analysis/compute-scheduler/nodes/${encodeURIComponent(id)}/check`,
+    ),
 
   deleteComputeNode: (id: string) =>
     api.delete(`/admin/video-analysis/compute-scheduler/nodes/${encodeURIComponent(id)}`),

@@ -10,8 +10,24 @@ import { videoAnalysisApi } from '@/api'
 import type {
   VideoAnalysisComputeNodesPayload,
   VideoAnalysisComputeSchedulerSettings,
+  VideoAnalysisWorkerCheck,
 } from '@/types/videoAnalysis'
 import { extractErrMsg } from '@/utils/error'
+import type { TFunc } from '@/i18n'
+
+// checkVerdict 把「检查」的结论翻成一句话：有效还是无效，以及原因。
+function checkVerdict(check: VideoAnalysisWorkerCheck, t: TFunc) {
+  switch (check.reason) {
+    case 'ok':
+      return t('vn.checkOk', { mode: check.mode || '-' })
+    case 'not_running':
+      return t('vn.checkNotRunning', { state: check.state })
+    case 'no_endpoint':
+      return t('vn.checkNoEndpoint')
+    default:
+      return t('vn.checkUnreachable', { detail: check.detail || check.endpoint })
+  }
+}
 
 interface ComputeNodesDrawerProps {
   open: boolean
@@ -35,6 +51,9 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
+  const [busyAction, setBusyAction] = useState<'' | 'check' | 'start' | 'stop' | 'delete'>('')
+  // 每个 Worker 最近一次「检查」的结论与时间；否则点了没有任何可见变化。
+  const [checks, setChecks] = useState<Record<string, { at: string; check: VideoAnalysisWorkerCheck }>>({})
   const [deployOpen, setDeployOpen] = useState(false)
   const [deployNode, setDeployNode] = useState('')
   const [deployProfile, setDeployProfile] = useState('')
@@ -145,10 +164,19 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
 
   const run = async (id: string, action: 'check' | 'start' | 'stop' | 'delete') => {
     setBusy(id)
+    setBusyAction(action)
     setError('')
     try {
-      if (action === 'check') await videoAnalysisApi.checkComputeNode(id)
-      else if (action === 'start') await videoAnalysisApi.startComputeWorker(id)
+      if (action === 'check') {
+        const res = await videoAnalysisApi.checkComputeNode(id)
+        setChecks((prev) => ({
+          ...prev,
+          [id]: {
+            at: new Date().toLocaleTimeString(undefined, { hour12: false }),
+            check: res.data.check,
+          },
+        }))
+      } else if (action === 'start') await videoAnalysisApi.startComputeWorker(id)
       else if (action === 'stop') await videoAnalysisApi.stopComputeWorker(id)
       else await videoAnalysisApi.deleteComputeNode(id)
       await loadNodes()
@@ -156,6 +184,7 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
       setError(extractErrMsg(e) || t('vn.actionFailed'))
     } finally {
       setBusy('')
+      setBusyAction('')
     }
   }
 
@@ -350,6 +379,14 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
                                 <Badge variant="outline" className={worker.state === 'running' ? 'border-emerald-500/20 text-emerald-400' : ''}>
                                   {worker.state}
                                 </Badge>
+                                {checks[worker.id] && (
+                                  <div className={checks[worker.id].check.ok ? 'mt-1 text-xs text-emerald-400' : 'mt-1 text-xs text-red-400'}>
+                                    {checkVerdict(checks[worker.id].check, t)}
+                                  </div>
+                                )}
+                                {checks[worker.id] && (
+                                  <div className="text-xs text-muted-foreground">{t('vn.checkedAt', { time: checks[worker.id].at })}</div>
+                                )}
                                 {worker.last_error && <div className="mt-1 text-xs text-red-400">{worker.last_error}</div>}
                               </td>
                               <td className="px-3 py-2">
@@ -369,11 +406,18 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
                               <td className="px-3 py-2 text-xs text-muted-foreground">{worker.endpoint || '-'}</td>
                               <td className="px-3 py-2">
                                 <div className="flex flex-wrap items-center justify-end gap-1">
-                                  <Button variant="ghost" size="sm" disabled={rowBusy} onClick={() => run(worker.id, 'check')}>{t('vn.check')}</Button>
+                                  <Button variant="ghost" size="sm" disabled={rowBusy} onClick={() => run(worker.id, 'check')}>
+                                    {rowBusy && busyAction === 'check' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                    {t('vn.check')}
+                                  </Button>
                                   <Button variant="ghost" size="sm" disabled={rowBusy} onClick={() => run(worker.id, worker.state === 'running' ? 'stop' : 'start')}>
+                                    {rowBusy && (busyAction === 'start' || busyAction === 'stop') && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                                     {worker.state === 'running' ? t('vn.stop') : t('vn.start')}
                                   </Button>
-                                  <Button variant="ghost" size="sm" className="text-red-400" disabled={rowBusy} onClick={() => run(worker.id, 'delete')}>{t('vn.remove')}</Button>
+                                  <Button variant="ghost" size="sm" className="text-red-400" disabled={rowBusy} onClick={() => run(worker.id, 'delete')}>
+                                    {rowBusy && busyAction === 'delete' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                    {t('vn.remove')}
+                                  </Button>
                                 </div>
                               </td>
                             </tr>

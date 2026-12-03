@@ -64,6 +64,18 @@ token 会加密写入 `config/compute_scheduler.yaml`（`ENC:` 前缀），重�
 `removed`（已删干净）与 `deleting`（正在删）的行都不在面板显示，
 所以点一次「删除」行就消失，不需要重复点。
 
+「检查」不只读状态，还给结论：重新读取部署状态，并探测该 Worker 的 `/healthz`
+（3 秒超时），结果直接写在状态列下方。
+
+| 结论 | 含义 |
+|---|---|
+| 有效：Worker 应答正常（mode） | 容器在运行，`/healthz` 返回 `status: ok` |
+| 无效：容器未运行（state） | 调度器状态不是 `running`，附带 `last_error` |
+| 无效：调度器还没有分配地址 | 部署没有 endpoint，容器还没起来 |
+| 无效：连不上 Worker（detail） | 容器在跑但探测失败，多半是端口未监听或网络被挡 |
+
+手工授权模式下没有通道凭据，但 `/healthz` 不需要凭据，所以「检查」照样有效。
+
 节点清单与部署读取使用 v-cine 的 submitter 服务身份；写操作受 V-Scheduler 授权约束。
 
 授权示例（管理员，V-Scheduler 侧）：

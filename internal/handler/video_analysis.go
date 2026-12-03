@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -927,7 +930,78 @@ func (h *VideoAnalysisHandler) CheckComputeWorker(c *gin.Context) {
 		c.JSON(computeStatusOf(err), gin.H{"error": computeErrorMessage(err)})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": deployment})
+	c.JSON(http.StatusOK, gin.H{"data": deployment, "check": probeComputeWorker(ctx, deployment)})
+}
+
+// ComputeWorkerCheck 「检查」的结论：这个 Worker 现在能不能用。
+type ComputeWorkerCheck struct {
+	// OK 为 true 表示容器在运行且 Worker 应答了 /healthz。
+	OK bool `json:"ok"`
+	// Reason 是给界面用的判定码：ok / not_running / no_endpoint / unreachable。
+	Reason   string `json:"reason"`
+	State    string `json:"state"`
+	Endpoint string `json:"endpoint"`
+	// Mode 来自 Worker 的 /healthz，例如 v-cine-worker-v1。
+	Mode       string `json:"mode,omitempty"`
+	HTTPStatus int    `json:"http_status,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+}
+
+// computeProbeTimeout 单次探测 Worker 的超时。
+const computeProbeTimeout = 3 * time.Second
+
+// probeComputeWorker 判断部署是否可用。
+//
+// 调度器的 state 只说明容器在跑；能不能用还要看 Worker 是否应答 /healthz。
+// 探测地址取自调度器返回的端点，只允许 http/https。
+func probeComputeWorker(ctx context.Context, deployment *service.ComputeDeployment) ComputeWorkerCheck {
+	check := ComputeWorkerCheck{State: deployment.State, Endpoint: deployment.Endpoint}
+	if deployment.State != "running" {
+		check.Reason = "not_running"
+		check.Detail = deployment.LastError
+		return check
+	}
+	target, err := url.Parse(strings.TrimSpace(deployment.Endpoint))
+	if deployment.Endpoint == "" || err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
+		check.Reason = "no_endpoint"
+		return check
+	}
+	target.Path = strings.TrimRight(target.Path, "/") + "/healthz"
+	probeCtx, cancel := context.WithTimeout(ctx, computeProbeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		check.Reason = "unreachable"
+		check.Detail = err.Error()
+		return check
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		check.Reason = "unreachable"
+		check.Detail = err.Error()
+		return check
+	}
+	defer resp.Body.Close()
+	check.HTTPStatus = resp.StatusCode
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode != http.StatusOK {
+		check.Reason = "unreachable"
+		check.Detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		return check
+	}
+	var health struct {
+		Status string `json:"status"`
+		Mode   string `json:"mode"`
+	}
+	if err := json.Unmarshal(body, &health); err != nil || health.Status != "ok" {
+		check.Reason = "unreachable"
+		check.Detail = "Worker 健康检查没有返回 ok"
+		return check
+	}
+	check.OK = true
+	check.Reason = "ok"
+	check.Mode = health.Mode
+	return check
 }
 
 // DeleteComputeWorker 删除部署并释放端口。

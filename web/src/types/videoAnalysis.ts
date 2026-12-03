@@ -154,6 +154,17 @@ export interface VideoAnalysisWorkerRow {
   executors: VideoAnalysisWorkerExecutor[]
 }
 
+export interface VideoAnalysisWorkerCheck {
+  ok: boolean
+  /** ok / not_running / no_endpoint / unreachable */
+  reason: string
+  state: string
+  endpoint: string
+  mode?: string
+  http_status?: number
+  detail?: string
+}
+
 export interface VideoAnalysisComputeNodesPayload {
   app_id: string
   images: Record<string, string>
