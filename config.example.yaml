@@ -142,6 +142,30 @@ video_analysis:
   # V-Scheduler 模型仓库地址（场景描述模型缺失时的“一键下载”入口）
   model_hub_api_url: http://v-scheduler:6005
 
+# 远程算力（V-Scheduler）。
+#
+# 当前范围：把 Worker 镜像部署到分节点，并由 v-cine 管理这些部署。
+# 场景检测与视频结构化不归 v-cine：v-cine 只调用外部服务接口，
+# 因此这里不再登记 detect / structure 的 executor。
+#
+# 还没有可交给分节点的自有任务；等有了再加 executor 映射。
+compute_scheduler:
+  enabled: false
+  base_url: http://v-scheduler:8080/scheduler/api/v1
+  # v-cine 的 Scheduler submitter 服务身份；只在后端使用，不下发浏览器
+  token: ""
+  timeout_seconds: 15
+  # 本应用在 V-Scheduler 的应用标识，用于查询部署授权
+  app_id: com.ictrek.v-cine
+  # Worker 容器内监听端口；部署时使用，宿主端口由 V-Scheduler 分配
+  worker_container_port: 8911
+  # 按硬件 Profile 的默认 Worker 镜像（与 v-cine 主镜像同仓库，不同 tag）
+  # 必须写成 仓库/路径:标签；仓库段需含点、冒号或为 localhost，裸名字会被调度器拒绝
+  # 也可以在节点管理卡片里手填并「记为默认值」
+  worker_images: {}
+  #  {jetson-orin: localhost/v-cine-worker:dev}
+  #  {jetson-orin: registry.example.com/team/v-cine-worker:orin}
+
 # ==================== Emby / Jellyfin 兼容层配置 ====================
 # 用于移动端 Emby/Infuse/Jellyfin 客户端登录与播放。无需客户端额外配置，
 # 将手机客户端的"服务器地址"填为 http://<server-ip>:8080 即可登录。

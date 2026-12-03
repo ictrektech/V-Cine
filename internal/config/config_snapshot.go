@@ -65,6 +65,13 @@ func (c *Config) VideoAnalysisSnapshot() VideoAnalysisConfig {
 	return c.VideoAnalysis
 }
 
+// ComputeSchedulerSnapshot 返回远程算力配置的线程安全副本（值拷贝，无共享引用）。
+func (c *Config) ComputeSchedulerSnapshot() ComputeSchedulerConfig {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.ComputeScheduler
+}
+
 // copyStringMap 拷贝 string map（nil 透传 nil）。
 func copyStringMap(m map[string]string) map[string]string {
 	if m == nil {

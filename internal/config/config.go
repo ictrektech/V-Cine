@@ -178,6 +178,27 @@ type VideoAnalysisConfig struct {
 	ModelHubAPIURL string `mapstructure:"model_hub_api_url" yaml:"model_hub_api_url" json:"model_hub_api_url"`
 }
 
+// ComputeSchedulerConfig V-Scheduler 接入配置。
+//
+// 目前只用于管理 Worker 部署（发现节点、部署、启停、删除）。
+// 场景检测与结构化由外部服务提供，不走调度器；v-cine 还没有自己的分布式任务。
+type ComputeSchedulerConfig struct {
+	Enabled bool   `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
+	BaseURL string `mapstructure:"base_url" yaml:"base_url" json:"base_url"`
+	// Token 为 v-cine 的 Scheduler submitter 服务身份；只在后端使用，不下发浏览器。
+	Token string `mapstructure:"token" yaml:"token" json:"token" enc:"true"`
+	// TimeoutSeconds 单次调度器 HTTP 调用超时（秒），默认 15。
+	TimeoutSeconds int `mapstructure:"timeout_seconds" yaml:"timeout_seconds" json:"timeout_seconds"`
+	// AppID 本应用在 V-Scheduler 里的应用标识，用于查询部署授权。
+	AppID string `mapstructure:"app_id" yaml:"app_id" json:"app_id"`
+	// WorkerContainerPort Worker 容器内监听端口，部署时使用，默认 8911。
+	WorkerContainerPort int `mapstructure:"worker_container_port" yaml:"worker_container_port" json:"worker_container_port"`
+	// WorkerImages 按硬件 Profile 指定 Worker 镜像。
+	// 已安装应用在 Compose 声明 x-v-scheduler-backend-images 时以该清单为准；
+	// 未声明时用这里的映射兜底。
+	WorkerImages map[string]string `mapstructure:"worker_images" yaml:"worker_images" json:"worker_images"`
+}
+
 // ==================== 主配置结构体 ====================
 
 // AIModelEntry 供应商下的模型条目
@@ -704,15 +725,17 @@ type Config struct {
 	Cache         CacheConfig         `mapstructure:"cache"`
 	Artwork       ArtworkConfig       `mapstructure:"artwork"`
 	VideoAnalysis VideoAnalysisConfig `mapstructure:"video_analysis"`
-	AI            AIConfig            `mapstructure:"ai"`
-	Registration  RegistrationConfig  `mapstructure:"registration"`
-	VOSOIDC       VOSOIDCConfig       `mapstructure:"vos_oidc"`
-	Storage       StorageConfig       `mapstructure:"storage"`
-	Emby          EmbyConfig          `mapstructure:"emby"`
-	AdultScraper  AdultScraperConfig  `mapstructure:"adult_scraper"`
-	NSFW          NSFWConfig          `mapstructure:"nsfw"`
-	STRM          STRMConfig          `mapstructure:"strm"`
-	Observability ObservabilityConfig `mapstructure:"observability"`
+	// ComputeScheduler 远程算力（V-Scheduler `/tasks` 异步执行）。
+	ComputeScheduler ComputeSchedulerConfig `mapstructure:"compute_scheduler"`
+	AI               AIConfig               `mapstructure:"ai"`
+	Registration     RegistrationConfig     `mapstructure:"registration"`
+	VOSOIDC          VOSOIDCConfig          `mapstructure:"vos_oidc"`
+	Storage          StorageConfig          `mapstructure:"storage"`
+	Emby             EmbyConfig             `mapstructure:"emby"`
+	AdultScraper     AdultScraperConfig     `mapstructure:"adult_scraper"`
+	NSFW             NSFWConfig             `mapstructure:"nsfw"`
+	STRM             STRMConfig             `mapstructure:"strm"`
+	Observability    ObservabilityConfig    `mapstructure:"observability"`
 
 	// ==================== 兼容性字段（向后兼容旧的扁平配置） ====================
 	// 以下字段用于兼容旧版 config.yaml 中的扁平 key，
@@ -829,6 +852,31 @@ func Load() (*Config, error) {
 	cfg.VideoAnalysis.ModelHubAPIURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.ModelHubAPIURL), "/")
 	cfg.migrateLegacyModelHubURL()
 
+	// 10.5 远程算力（V-Scheduler 节点与 Worker 部署）。只做格式归一，不做连通性探测：
+	// 调度器不可达时由单次调用返回可读错误，不影响启动。
+	cfg.ComputeScheduler.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.ComputeScheduler.BaseURL), "/")
+	if cfg.ComputeScheduler.TimeoutSeconds <= 0 {
+		cfg.ComputeScheduler.TimeoutSeconds = 15
+	}
+	cfg.ComputeScheduler.AppID = strings.TrimSpace(cfg.ComputeScheduler.AppID)
+	if cfg.ComputeScheduler.AppID == "" {
+		cfg.ComputeScheduler.AppID = "com.ictrek.v-cine"
+	}
+	if cfg.ComputeScheduler.WorkerContainerPort <= 0 || cfg.ComputeScheduler.WorkerContainerPort > 65535 {
+		cfg.ComputeScheduler.WorkerContainerPort = 8911
+	}
+	// Worker 镜像映射来自环境变量 V-CINE_WORKER_IMAGES（JSON）或配置文件；
+	// 空值与空 profile 直接丢弃，避免部署时提交非法条目。
+	cleanedImages := map[string]string{}
+	for profile, image := range cfg.ComputeScheduler.WorkerImages {
+		profile = strings.TrimSpace(profile)
+		image = strings.TrimSpace(image)
+		if profile != "" && image != "" {
+			cleanedImages[profile] = image
+		}
+	}
+	cfg.ComputeScheduler.WorkerImages = cleanedImages
+
 	// 11. V9/V10 迁移已完成，旧的 custom_providers / 顶层字段不再需要迁移。
 	// writeAIYaml 已显式清除这些废弃 key，确保它们不会残留在 yaml 中。
 
@@ -918,6 +966,14 @@ func setDefaults() {
 	viper.SetDefault("video_analysis.job_timeout_minutes", 120)
 	viper.SetDefault("video_analysis.describe_enabled", false)
 	viper.SetDefault("video_analysis.model_hub_api_url", modelHubAPIURLDefault)
+
+	// ---- 远程算力（V-Scheduler /tasks）。默认关闭，不影响现有直连行为 ----
+	viper.SetDefault("compute_scheduler.enabled", false)
+	viper.SetDefault("compute_scheduler.base_url", "http://v-scheduler:8080/scheduler/api/v1")
+	viper.SetDefault("compute_scheduler.token", "")
+	viper.SetDefault("compute_scheduler.timeout_seconds", 15)
+	viper.SetDefault("compute_scheduler.app_id", "com.ictrek.v-cine")
+	viper.SetDefault("compute_scheduler.worker_container_port", 8911)
 
 	// ---- AI ----
 	viper.SetDefault("ai.enabled", false)
@@ -1112,6 +1168,7 @@ func mergeConfigDir() error {
 			{name: "logging", prefix: "logging"},
 			{name: "cache", prefix: "cache"},
 			{name: "video_analysis", prefix: "video_analysis"},
+			{name: "compute_scheduler", prefix: "compute_scheduler"},
 			{name: "ai", prefix: "ai"},
 			{name: "storage", prefix: "storage"},
 			{name: "strm", prefix: "strm"},
@@ -1605,6 +1662,30 @@ func (c *Config) UpdateVideoAnalysisConfig(update func(*VideoAnalysisConfig)) er
 func (c *Config) saveVideoAnalysisConfig() error {
 	return SaveSection(c, "video_analysis", "video_analysis.yaml", func() VideoAnalysisConfig {
 		return c.VideoAnalysis
+	})
+}
+
+// UpdateComputeSchedulerConfig 在锁内更新并持久化远程算力配置；
+// 落盘失败时回滚内存中的变更。
+func (c *Config) UpdateComputeSchedulerConfig(update func(*ComputeSchedulerConfig)) error {
+	c.mu.Lock()
+	old := c.ComputeScheduler
+	update(&c.ComputeScheduler)
+	c.mu.Unlock()
+
+	if err := c.saveComputeSchedulerConfig(); err != nil {
+		c.mu.Lock()
+		c.ComputeScheduler = old
+		c.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// saveComputeSchedulerConfig 将远程算力配置持久化到 config/compute_scheduler.yaml 分片文件。
+func (c *Config) saveComputeSchedulerConfig() error {
+	return SaveSection(c, "compute_scheduler", "compute_scheduler.yaml", func() ComputeSchedulerConfig {
+		return c.ComputeScheduler
 	})
 }
 
