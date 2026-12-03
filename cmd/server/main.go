@@ -24,6 +24,7 @@ import (
 	"github.com/nowen-video/nowen-video/internal/repository"
 	"github.com/nowen-video/nowen-video/internal/service"
 	"github.com/nowen-video/nowen-video/internal/version"
+	"github.com/nowen-video/nowen-video/internal/worker"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/safego"
@@ -35,6 +36,17 @@ func main() {
 	// 初始化日志（bootstrap：配置加载前先建 logger，配置加载后按 Debug 切换）
 	logger := config.BootstrapZap() // safego/config_store 等基础设施通过 zap 全局 logger 记录
 	sugar := logger.Sugar()
+
+	// Worker 模式：镜像内的第二入口。由 V-Scheduler 部署时注入的配置触发，
+	// 只监听一个端口，不连接数据库、不加载 Web。
+	if workerCfg, ok, workerErr := worker.ConfigFromEnv(); workerErr != nil {
+		sugar.Fatalf("Worker 配置无效: %v", workerErr)
+	} else if ok {
+		if runErr := worker.NewServer(workerCfg, os.Getenv(worker.ChannelTokenEnv), sugar).Run(context.Background()); runErr != nil {
+			sugar.Fatalf("Worker 运行失败: %v", runErr)
+		}
+		return
+	}
 
 	// 加载配置
 	cfg, err := config.Load()
