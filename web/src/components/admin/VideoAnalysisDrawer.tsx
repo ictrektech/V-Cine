@@ -6,7 +6,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Separator } from '@/components/ui/separator'
 import { Drawer, DrawerContent } from '@/components/ui/drawer'
 import { useTranslation } from '@/i18n'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { aiApi, videoAnalysisApi } from '@/api'
@@ -64,8 +63,6 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
   const [nodes, setNodes] = useState<VideoAnalysisCandidateNode[]>([])
   const [nodesLoading, setNodesLoading] = useState(false)
   const [nodesError, setNodesError] = useState('')
-  // 本地节点默认只读展示，点「编辑」才展开地址输入框，与远端节点保持同一行结构。
-  const [editingLocal, setEditingLocal] = useState(false)
 
   const load = useCallback(async () => {
     setError('')
@@ -157,40 +154,23 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
     p.models.filter(m => m.is_vision).map(m => ({ providerID: p.id, providerName: p.name, model: m.name }))
   )
 
-  // 节点勾选：同时写入场景检测与结构化的地址；只写探测通过的地址。
-  // 主地址为空时，第一个勾选的节点直接提升为主节点，避免用户还要手填地址。
-  const nodeIsPrimary = (node: VideoAnalysisCandidateNode): boolean =>
-    node.scene_primary ||
-    node.structure_primary ||
-    (!!settings?.scene_base_url && settings.scene_base_url === node.scene_url) ||
-    (!!settings?.structure_base_url && settings.structure_base_url === node.structure_url)
-
-  const nodeSelected = (node: VideoAnalysisCandidateNode): boolean =>
-    nodeIsPrimary(node) ||
-    (settings?.scene_base_urls ?? []).includes(node.scene_url) ||
-    (settings?.structure_base_urls ?? []).includes(node.structure_url)
-
-  const toggleNode = (node: VideoAnalysisCandidateNode, checked: boolean) => {
+  // 按角色选节点：下拉框直接写该角色的主地址，并把该地址从附加节点里去掉（避免重复）。
+  const selectNode = (role: 'scene' | 'structure', url: string) => {
     if (!settings) return
-    const scene = new Set(settings.scene_base_urls ?? [])
-    const structure = new Set(settings.structure_base_urls ?? [])
-    const next = { ...settings }
-    if (checked) {
-      if (node.scene_ok) {
-        if (!next.scene_base_url) next.scene_base_url = node.scene_url
-        else scene.add(node.scene_url)
-      }
-      if (node.structure_ok) {
-        if (!next.structure_base_url) next.structure_base_url = node.structure_url
-        else structure.add(node.structure_url)
-      }
-    } else {
-      scene.delete(node.scene_url)
-      structure.delete(node.structure_url)
-      if (next.scene_base_url === node.scene_url) next.scene_base_url = ''
-      if (next.structure_base_url === node.structure_url) next.structure_base_url = ''
-    }
-    setSettings({ ...next, scene_base_urls: [...scene], structure_base_urls: [...structure] })
+    const isScene = role === 'scene'
+    const drop = (list?: string[]) => (list ?? []).filter((item) => item !== url)
+    setSettings({
+      ...settings,
+      ...(isScene
+        ? { scene_base_url: url, scene_base_urls: drop(settings.scene_base_urls) }
+        : { structure_base_url: url, structure_base_urls: drop(settings.structure_base_urls) }),
+    })
+    setSaved(false)
+  }
+
+  const setRoleExtras = (role: 'scene' | 'structure', urls: string[]) => {
+    if (!settings) return
+    setSettings(role === 'scene' ? { ...settings, scene_base_urls: urls } : { ...settings, structure_base_urls: urls })
     setSaved(false)
   }
 
@@ -260,83 +240,57 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                     </Button>
                   </div>
 
-                  <ul className="mt-3 divide-y">
-                    {/* 本地节点：与远端节点同一套行结构，右侧按钮切换编辑地址 */}
-                    <li className="flex items-start justify-between gap-3 py-2.5">
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm text-theme-primary">{t('va.localNode')}</span>
-                          <Badge variant="outline" className="text-[10px]">{t('va.primaryNode')}</Badge>
-                        </div>
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs text-muted-foreground">{t('va.sceneAddr')}</span>
-                            {editingLocal ? (
-                              <Input className="h-8 max-w-sm" value={settings.scene_base_url} onChange={(e) => setSettings({ ...settings, scene_base_url: e.target.value })} disabled={gated} placeholder="http://video-structure-detect:8910" />
-                            ) : (
-                              <span className="font-mono text-xs text-surface-500">{settings.scene_base_url || '-'}</span>
-                            )}
-                            {sceneDirty ? (
-                              <Badge variant="outline" className="text-[10px] text-muted-foreground">{t('va.unsaved')}</Badge>
-                            ) : (
-                              <ServiceBadge ok={sceneOk} okText={t('va.installed')} failText={t('va.notInstalled')} />
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs text-muted-foreground">{t('va.structureAddr')}</span>
-                            {editingLocal ? (
-                              <Input className="h-8 max-w-sm" value={settings.structure_base_url} onChange={(e) => setSettings({ ...settings, structure_base_url: e.target.value })} disabled={gated} placeholder="http://video-structure-detect:8911" />
-                            ) : (
-                              <span className="font-mono text-xs text-surface-500">{settings.structure_base_url || '-'}</span>
-                            )}
-                            {structureDirty ? (
-                              <Badge variant="outline" className="text-[10px] text-muted-foreground">{t('va.unsaved')}</Badge>
-                            ) : (
-                              <ServiceBadge ok={structureOk} okText={t('va.installed')} failText={t('va.notInstalled')} />
-                            )}
-                          </div>
-                        </div>
-                        {sceneLocalError && (
-                          <p className="break-all text-xs text-red-400">Scene：{sceneLocalError}</p>
-                        )}
-                        {structureLocalError && (
-                          <p className="break-all text-xs text-red-400">Structure：{structureLocalError}</p>
-                        )}
-                      </div>
-                      <Button size="sm" variant="outline" onClick={() => setEditingLocal((prev) => !prev)} disabled={gated}>
-                        {editingLocal ? t('va.done') : t('va.edit')}
-                      </Button>
-                    </li>
-
-                    {nodes.map((node) => {
-                      const primary = nodeIsPrimary(node)
-                      const selectable = node.scene_ok || node.structure_ok
+                  <div className="mt-3 space-y-3">
+                    {(['scene', 'structure'] as const).map((role) => {
+                      const isScene = role === 'scene'
+                      const current = isScene ? settings.scene_base_url : settings.structure_base_url
+                      const dirty = isScene ? sceneDirty : structureDirty
+                      const ok = isScene ? sceneOk : structureOk
+                      const extras = (isScene ? settings.scene_base_urls : settings.structure_base_urls) ?? []
+                      const options = nodes.map((node) => ({
+                        value: isScene ? node.scene_url : node.structure_url,
+                        label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
+                        available: isScene ? node.scene_ok : node.structure_ok,
+                      }))
+                      // 保存的地址不在发现列表里（本地节点、或该节点已下线）：补一项，下拉框不能显示为空。
+                      const known = new Set(options.map((option) => option.value))
+                      const preserved = current && !known.has(current)
+                        ? [{ value: current, label: t('va.localNode'), available: true }] : []
                       return (
-                        <li key={node.node_id} className="flex items-center justify-between gap-3 py-2.5">
-                          <div className="min-w-0 space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="truncate text-sm text-theme-primary">{node.name || node.address}</span>
-                              <span className="font-mono text-xs text-surface-500">{node.address}</span>
-                              {node.profile && <Badge variant="outline" className="text-[10px]">{node.profile}</Badge>}
-                              {primary && <Badge variant="outline" className="text-[10px]">{t('va.primaryNode')}</Badge>}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs text-muted-foreground">{t('va.sceneAddr')}</span>
-                              <ServiceBadge ok={node.scene_ok} okText={t('va.installed')} failText={t('va.notInstalled')} />
-                              <span className="ml-1 text-xs text-muted-foreground">{t('va.structureAddr')}</span>
-                              <ServiceBadge ok={node.structure_ok} okText={t('va.installed')} failText={t('va.notInstalled')} />
-                            </div>
+                        <div key={role}>
+                          <div className="mb-1 flex items-center gap-2">
+                            <span className="text-xs font-medium text-muted-foreground">{isScene ? t('va.sceneNode') : t('va.structureNode')}</span>
+                            {dirty ? (
+                              <Badge variant="outline" className="text-[10px] text-muted-foreground">{t('va.unsaved')}</Badge>
+                            ) : (
+                              <ServiceBadge ok={ok} okText={t('va.installed')} failText={t('va.notInstalled')} />
+                            )}
                           </div>
-                          <Checkbox
-                            checked={primary || nodeSelected(node)}
-                            disabled={primary || !selectable || gated}
-                            onCheckedChange={(checked) => toggleNode(node, checked === true)}
-                            aria-label={node.name || node.address}
-                          />
-                        </li>
+                          <Select value={current || undefined} onValueChange={(value) => selectNode(role, value)} disabled={gated}>
+                            <SelectTrigger><SelectValue placeholder={t('va.selectNode')} /></SelectTrigger>
+                            <SelectContent>
+                              {[...preserved, ...options].map((option) => (
+                                <SelectItem key={option.value} value={option.value} disabled={!option.available}>
+                                  {option.label}
+                                  <span className="ml-2 font-mono text-[11px] text-muted-foreground">{option.value.replace(/^https?:\/\//, '')}</span>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          {extras.length > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-surface-500">
+                              <span>{t('va.extraNodesLine', { list: extras.map((url) => url.replace(/^https?:\/\//, '')).join(' · ') })}</span>
+                              <button type="button" className="underline hover:text-foreground disabled:opacity-50" disabled={gated} onClick={() => setRoleExtras(role, [])}>
+                                {t('va.clearExtras')}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )
                     })}
-                  </ul>
+                    {sceneLocalError && <p className="break-all text-xs text-red-400">Scene：{sceneLocalError}</p>}
+                    {structureLocalError && <p className="break-all text-xs text-red-400">Structure：{structureLocalError}</p>}
+                  </div>
 
                   {nodesError && <p className="mt-2 break-all text-xs text-surface-500">{nodesError}</p>}
                   {!nodesError && !nodesLoading && nodes.length === 0 && (
