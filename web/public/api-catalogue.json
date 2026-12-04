@@ -2304,7 +2304,7 @@
       "method": "GET",
       "path": "/api/media/:id/video-analysis",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L439",
+      "source": "internal/handler/video_analysis.go#L451",
       "handler": "VideoAnalysis.GetMediaResult",
       "parameters": [
         {
@@ -2346,7 +2346,7 @@
       "method": "GET",
       "path": "/api/media/:id/video-analysis/scenes/:sceneIndex/grid",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L459",
+      "source": "internal/handler/video_analysis.go#L471",
       "handler": "VideoAnalysis.ServeSceneGrid",
       "parameters": [
         {
@@ -2389,7 +2389,7 @@
       "method": "GET",
       "path": "/api/video-analysis/scenes/search",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L525",
+      "source": "internal/handler/video_analysis.go#L537",
       "handler": "VideoAnalysis.SearchScenes",
       "parameters": [
         {
@@ -2437,7 +2437,7 @@
       "method": "GET",
       "path": "/api/video-analysis/tasks/:id/scenes",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L565",
+      "source": "internal/handler/video_analysis.go#L577",
       "handler": "VideoAnalysis.ListScenesByTask",
       "parameters": [
         {
@@ -2466,7 +2466,7 @@
       "method": "GET",
       "path": "/api/video-analysis/tasks/:id/workflow",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L612",
+      "source": "internal/handler/video_analysis.go#L624",
       "handler": "VideoAnalysis.GetWorkflow",
       "parameters": [
         {
@@ -2491,7 +2491,7 @@
       "method": "POST",
       "path": "/api/video-analysis/tasks/:id/run-stage",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L626",
+      "source": "internal/handler/video_analysis.go#L638",
       "handler": "VideoAnalysis.RunStage",
       "parameters": [
         {
@@ -2522,7 +2522,7 @@
       "method": "POST",
       "path": "/api/video-analysis/tasks/:id/run-all",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L646",
+      "source": "internal/handler/video_analysis.go#L658",
       "handler": "VideoAnalysis.RunAll",
       "parameters": [
         {
@@ -2547,7 +2547,7 @@
       "method": "POST",
       "path": "/api/video-analysis/tasks/:id/run-missing",
       "access": "user",
-      "source": "internal/handler/video_analysis.go#L659",
+      "source": "internal/handler/video_analysis.go#L671",
       "handler": "VideoAnalysis.RunMissing",
       "parameters": [
         {
@@ -12803,14 +12803,14 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/settings",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L337",
+      "source": "internal/handler/video_analysis.go#L341",
       "handler": "VideoAnalysis.GetSettings",
       "parameters": [],
       "request_types": [],
       "responses": [
         {
           "kind": "JSON",
-          "native_expression": "http.StatusOK, gin.H{\"data\": videoAnalysisSettingsView{\n\t\tEnabled:            cfg.Enabled,\n\t\tSceneBaseURL:       cfg.SceneBaseURL,\n\t\tStructureBaseURL:   cfg.StructureBaseURL,\n\t\tSceneBaseURLs:      cfg.SceneBaseURLs,\n\t\tStructureBaseURLs:  cfg.StructureBaseURLs,\n\t\tRemoteVideoEnabled: cfg.RemoteVideoEnabled,\n\t\tAssetDir:           cfg.AssetDir,\n\t\tDescribeEnabled:    cfg.DescribeEnabled,\n\t}}"
+          "native_expression": "http.StatusOK, gin.H{\"data\": videoAnalysisSettingsView{\n\t\tEnabled:            cfg.Enabled,\n\t\tSceneBaseURL:       cfg.SceneBaseURL,\n\t\tStructureBaseURL:   cfg.StructureBaseURL,\n\t\tSceneLocalURL:      cfg.SceneLocalURL,\n\t\tStructureLocalURL:  cfg.StructureLocalURL,\n\t\tSceneBaseURLs:      cfg.SceneBaseURLs,\n\t\tStructureBaseURLs:  cfg.StructureBaseURLs,\n\t\tRemoteVideoEnabled: cfg.RemoteVideoEnabled,\n\t\tAssetDir:           cfg.AssetDir,\n\t\tDescribeEnabled:    cfg.DescribeEnabled,\n\t}}"
         }
       ]
     },
@@ -12818,7 +12818,7 @@
       "method": "PUT",
       "path": "/api/admin/video-analysis/settings",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L354",
+      "source": "internal/handler/video_analysis.go#L360",
       "handler": "VideoAnalysis.UpdateSettings",
       "parameters": [],
       "request_types": [
@@ -12851,7 +12851,7 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/available-nodes",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L790",
+      "source": "internal/handler/video_analysis.go#L802",
       "handler": "VideoAnalysis.AvailableNodes",
       "parameters": [],
       "request_types": [],
@@ -12874,7 +12874,7 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/compute-scheduler",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L705",
+      "source": "internal/handler/video_analysis.go#L717",
       "handler": "VideoAnalysis.GetComputeSchedulerSettings",
       "parameters": [],
       "request_types": [],
@@ -12889,7 +12889,7 @@
       "method": "PUT",
       "path": "/api/admin/video-analysis/compute-scheduler",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L711",
+      "source": "internal/handler/video_analysis.go#L723",
       "handler": "VideoAnalysis.UpdateComputeSchedulerSettings",
       "parameters": [],
       "request_types": [
@@ -12918,7 +12918,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/workers/:id/start",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L1158",
+      "source": "internal/handler/video_analysis.go#L1170",
       "handler": "VideoAnalysis.StartComputeWorker",
       "parameters": [],
       "request_types": [],
@@ -12928,7 +12928,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/workers/:id/stop",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L1163",
+      "source": "internal/handler/video_analysis.go#L1175",
       "handler": "VideoAnalysis.StopComputeWorker",
       "parameters": [],
       "request_types": [],
@@ -12938,7 +12938,7 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L846",
+      "source": "internal/handler/video_analysis.go#L858",
       "handler": "VideoAnalysis.ComputeNodes",
       "parameters": [],
       "request_types": [],
@@ -12957,7 +12957,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes/deploy",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L900",
+      "source": "internal/handler/video_analysis.go#L912",
       "handler": "VideoAnalysis.DeployComputeWorker",
       "parameters": [],
       "request_types": [
@@ -13002,7 +13002,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes/:id/check",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L998",
+      "source": "internal/handler/video_analysis.go#L1010",
       "handler": "VideoAnalysis.CheckComputeWorker",
       "parameters": [
         {
@@ -13031,7 +13031,7 @@
       "method": "DELETE",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes/:id",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L1085",
+      "source": "internal/handler/video_analysis.go#L1097",
       "handler": "VideoAnalysis.DeleteComputeWorker",
       "parameters": [
         {
@@ -13060,7 +13060,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/cleanup",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L419",
+      "source": "internal/handler/video_analysis.go#L431",
       "handler": "VideoAnalysis.Cleanup",
       "parameters": [],
       "request_types": [
@@ -13085,7 +13085,7 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/scenes/search",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L525",
+      "source": "internal/handler/video_analysis.go#L537",
       "handler": "VideoAnalysis.SearchScenes",
       "parameters": [
         {
@@ -13133,7 +13133,7 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/tasks/:id/scenes",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L565",
+      "source": "internal/handler/video_analysis.go#L577",
       "handler": "VideoAnalysis.ListScenesByTask",
       "parameters": [
         {
@@ -13162,7 +13162,7 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/tasks/:id/workflow",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L612",
+      "source": "internal/handler/video_analysis.go#L624",
       "handler": "VideoAnalysis.GetWorkflow",
       "parameters": [
         {
@@ -13187,7 +13187,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/tasks/:id/run-stage",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L626",
+      "source": "internal/handler/video_analysis.go#L638",
       "handler": "VideoAnalysis.RunStage",
       "parameters": [
         {
@@ -13218,7 +13218,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/tasks/:id/run-all",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L646",
+      "source": "internal/handler/video_analysis.go#L658",
       "handler": "VideoAnalysis.RunAll",
       "parameters": [
         {
@@ -13243,7 +13243,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/tasks/:id/run-missing",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L659",
+      "source": "internal/handler/video_analysis.go#L671",
       "handler": "VideoAnalysis.RunMissing",
       "parameters": [
         {
@@ -14101,12 +14101,12 @@
     {
       "name": "videoAnalysisSettingsView",
       "source": "internal/handler/video_analysis.go",
-      "declaration": "{\n\tEnabled            bool     `json:\"enabled\"`\n\tSceneBaseURL       string   `json:\"scene_base_url\"`\n\tStructureBaseURL   string   `json:\"structure_base_url\"`\n\tSceneBaseURLs      []string `json:\"scene_base_urls\"`\n\tStructureBaseURLs  []string `json:\"structure_base_urls\"`\n\tRemoteVideoEnabled bool     `json:\"remote_video_enabled\"`\n\tAssetDir           string   `json:\"asset_dir\"`\n\tDescribeEnabled    bool     `json:\"describe_enabled\"`\n}"
+      "declaration": "{\n\tEnabled            bool     `json:\"enabled\"`\n\tSceneBaseURL       string   `json:\"scene_base_url\"`\n\tStructureBaseURL   string   `json:\"structure_base_url\"`\n\tSceneLocalURL      string   `json:\"scene_local_url\"`\n\tStructureLocalURL  string   `json:\"structure_local_url\"`\n\tSceneBaseURLs      []string `json:\"scene_base_urls\"`\n\tStructureBaseURLs  []string `json:\"structure_base_urls\"`\n\tRemoteVideoEnabled bool     `json:\"remote_video_enabled\"`\n\tAssetDir           string   `json:\"asset_dir\"`\n\tDescribeEnabled    bool     `json:\"describe_enabled\"`\n}"
     },
     {
       "name": "updateVideoAnalysisSettingsRequest",
       "source": "internal/handler/video_analysis.go",
-      "declaration": "{\n\tEnabled            bool     `json:\"enabled\"`\n\tSceneBaseURL       string   `json:\"scene_base_url\"`\n\tStructureBaseURL   string   `json:\"structure_base_url\"`\n\tSceneBaseURLs      []string `json:\"scene_base_urls\"`\n\tStructureBaseURLs  []string `json:\"structure_base_urls\"`\n\tRemoteVideoEnabled bool     `json:\"remote_video_enabled\"`\n\tDescribeEnabled    bool     `json:\"describe_enabled\"`\n}"
+      "declaration": "{\n\tEnabled            bool     `json:\"enabled\"`\n\tSceneBaseURL       string   `json:\"scene_base_url\"`\n\tStructureBaseURL   string   `json:\"structure_base_url\"`\n\tSceneLocalURL      string   `json:\"scene_local_url\"`\n\tStructureLocalURL  string   `json:\"structure_local_url\"`\n\tSceneBaseURLs      []string `json:\"scene_base_urls\"`\n\tStructureBaseURLs  []string `json:\"structure_base_urls\"`\n\tRemoteVideoEnabled bool     `json:\"remote_video_enabled\"`\n\tDescribeEnabled    bool     `json:\"describe_enabled\"`\n}"
     },
     {
       "name": "sceneListItem",

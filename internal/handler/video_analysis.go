@@ -313,6 +313,8 @@ type videoAnalysisSettingsView struct {
 	Enabled            bool     `json:"enabled"`
 	SceneBaseURL       string   `json:"scene_base_url"`
 	StructureBaseURL   string   `json:"structure_base_url"`
+	SceneLocalURL      string   `json:"scene_local_url"`
+	StructureLocalURL  string   `json:"structure_local_url"`
 	SceneBaseURLs      []string `json:"scene_base_urls"`
 	StructureBaseURLs  []string `json:"structure_base_urls"`
 	RemoteVideoEnabled bool     `json:"remote_video_enabled"`
@@ -327,6 +329,8 @@ type updateVideoAnalysisSettingsRequest struct {
 	Enabled            bool     `json:"enabled"`
 	SceneBaseURL       string   `json:"scene_base_url"`
 	StructureBaseURL   string   `json:"structure_base_url"`
+	SceneLocalURL      string   `json:"scene_local_url"`
+	StructureLocalURL  string   `json:"structure_local_url"`
 	SceneBaseURLs      []string `json:"scene_base_urls"`
 	StructureBaseURLs  []string `json:"structure_base_urls"`
 	RemoteVideoEnabled bool     `json:"remote_video_enabled"`
@@ -340,6 +344,8 @@ func (h *VideoAnalysisHandler) GetSettings(c *gin.Context) {
 		Enabled:            cfg.Enabled,
 		SceneBaseURL:       cfg.SceneBaseURL,
 		StructureBaseURL:   cfg.StructureBaseURL,
+		SceneLocalURL:      cfg.SceneLocalURL,
+		StructureLocalURL:  cfg.StructureLocalURL,
 		SceneBaseURLs:      cfg.SceneBaseURLs,
 		StructureBaseURLs:  cfg.StructureBaseURLs,
 		RemoteVideoEnabled: cfg.RemoteVideoEnabled,
@@ -364,6 +370,12 @@ func (h *VideoAnalysisHandler) UpdateSettings(c *gin.Context) {
 	updated.StructureBaseURL = strings.TrimSpace(req.StructureBaseURL)
 	// 缺省（null）表示未选择过额外节点：保留现有值，避免旧前端或未携带字段时静默清空。
 	// 空白与重复项由 config.SceneURLList / StructureURLList 在读取时统一清理。
+	if strings.TrimSpace(req.SceneLocalURL) != "" {
+		updated.SceneLocalURL = strings.TrimRight(strings.TrimSpace(req.SceneLocalURL), "/")
+	}
+	if strings.TrimSpace(req.StructureLocalURL) != "" {
+		updated.StructureLocalURL = strings.TrimRight(strings.TrimSpace(req.StructureLocalURL), "/")
+	}
 	if req.SceneBaseURLs != nil {
 		updated.SceneBaseURLs = req.SceneBaseURLs
 	}

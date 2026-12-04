@@ -25,6 +25,9 @@ interface VideoAnalysisDrawerProps {
   targetNonce?: number
 }
 
+// 顺序轮转是下拉框里的选项，不是真实地址，用固定值区分。
+const rotateValue = '__rotate__'
+
 // embeddingModeLabel 后端类型 → 显示名
 const embeddingModeLabel = (mode: string): string => {
   const labels: Record<string, string> = { vscheduler: 'V-Scheduler' }
@@ -154,23 +157,30 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
     p.models.filter(m => m.is_vision).map(m => ({ providerID: p.id, providerName: p.name, model: m.name }))
   )
 
-  // 按角色选节点：下拉框直接写该角色的主地址，并把该地址从附加节点里去掉（避免重复）。
-  const selectNode = (role: 'scene' | 'structure', url: string) => {
+  // 顺序轮转：主地址放本地节点（没有则放第一个可用节点），其余节点进附加列表按顺序分摊。
+  const selectNode = (role: 'scene' | 'structure', value: string) => {
     if (!settings) return
     const isScene = role === 'scene'
-    const drop = (list?: string[]) => (list ?? []).filter((item) => item !== url)
+    const localURL = (isScene ? settings.scene_local_url : settings.structure_local_url) || ''
+    const extras = (isScene ? settings.scene_base_urls : settings.structure_base_urls) ?? []
+    const available = nodes
+      .filter((node) => (isScene ? node.scene_ok : node.structure_ok))
+      .map((node) => (isScene ? node.scene_url : node.structure_url))
+
+    let base = value
+    let nextExtras: string[] = []
+    if (value === rotateValue) {
+      base = localURL || available[0] || ''
+      // 保留已有但这次没探测到的附加节点，避免静默丢掉配置里的节点。
+      nextExtras = [...new Set([...extras, ...available])].filter((url) => url !== base)
+    }
+
     setSettings({
       ...settings,
       ...(isScene
-        ? { scene_base_url: url, scene_base_urls: drop(settings.scene_base_urls) }
-        : { structure_base_url: url, structure_base_urls: drop(settings.structure_base_urls) }),
+        ? { scene_base_url: base, scene_base_urls: nextExtras }
+        : { structure_base_url: base, structure_base_urls: nextExtras }),
     })
-    setSaved(false)
-  }
-
-  const setRoleExtras = (role: 'scene' | 'structure', urls: string[]) => {
-    if (!settings) return
-    setSettings(role === 'scene' ? { ...settings, scene_base_urls: urls } : { ...settings, structure_base_urls: urls })
     setSaved(false)
   }
 
@@ -244,18 +254,19 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                     {(['scene', 'structure'] as const).map((role) => {
                       const isScene = role === 'scene'
                       const current = isScene ? settings.scene_base_url : settings.structure_base_url
+                      const localURL = (isScene ? settings.scene_local_url : settings.structure_local_url) || ''
+                      const extras = (isScene ? settings.scene_base_urls : settings.structure_base_urls) ?? []
+                      const rotating = extras.length > 0
                       const dirty = isScene ? sceneDirty : structureDirty
                       const ok = isScene ? sceneOk : structureOk
-                      const extras = (isScene ? settings.scene_base_urls : settings.structure_base_urls) ?? []
-                      const options = nodes.map((node) => ({
+                      const nodeOptions = nodes.map((node) => ({
                         value: isScene ? node.scene_url : node.structure_url,
                         label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
                         available: isScene ? node.scene_ok : node.structure_ok,
                       }))
-                      // 保存的地址不在发现列表里（本地节点、或该节点已下线）：补一项，下拉框不能显示为空。
-                      const known = new Set(options.map((option) => option.value))
-                      const preserved = current && !known.has(current)
-                        ? [{ value: current, label: t('va.localNode'), available: true }] : []
+                      // 已保存但不在发现列表里的地址（本地节点、或节点已下线）也要能回选。
+                      const known = new Set([localURL, ...nodeOptions.map((option) => option.value)])
+                      const preserved = current && !known.has(current) ? [current] : []
                       return (
                         <div key={role}>
                           <div className="mb-1 flex items-center gap-2">
@@ -266,10 +277,23 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                               <ServiceBadge ok={ok} okText={t('va.installed')} failText={t('va.notInstalled')} />
                             )}
                           </div>
-                          <Select value={current || undefined} onValueChange={(value) => selectNode(role, value)} disabled={gated}>
+                          <Select value={rotating ? rotateValue : current || undefined} onValueChange={(value) => selectNode(role, value)} disabled={gated}>
                             <SelectTrigger><SelectValue placeholder={t('va.selectNode')} /></SelectTrigger>
                             <SelectContent>
-                              {[...preserved, ...options].map((option) => (
+                              <SelectItem value={rotateValue}>{t('va.rotate')}</SelectItem>
+                              {localURL && (
+                                <SelectItem value={localURL}>
+                                  {t('va.localNode')}
+                                  <span className="ml-2 font-mono text-[11px] text-muted-foreground">{localURL.replace(/^https?:\/\//, '')}</span>
+                                </SelectItem>
+                              )}
+                              {preserved.map((url) => (
+                                <SelectItem key={url} value={url}>
+                                  {url.replace(/^https?:\/\//, '')}
+                                  <span className="ml-2 text-[11px] text-muted-foreground">{t('va.savedValue')}</span>
+                                </SelectItem>
+                              ))}
+                              {nodeOptions.map((option) => (
                                 <SelectItem key={option.value} value={option.value} disabled={!option.available}>
                                   {option.label}
                                   <span className="ml-2 font-mono text-[11px] text-muted-foreground">{option.value.replace(/^https?:\/\//, '')}</span>
@@ -277,13 +301,10 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                               ))}
                             </SelectContent>
                           </Select>
-                          {extras.length > 0 && (
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-surface-500">
-                              <span>{t('va.extraNodesLine', { list: extras.map((url) => url.replace(/^https?:\/\//, '')).join(' · ') })}</span>
-                              <button type="button" className="underline hover:text-foreground disabled:opacity-50" disabled={gated} onClick={() => setRoleExtras(role, [])}>
-                                {t('va.clearExtras')}
-                              </button>
-                            </div>
+                          {rotating && (
+                            <p className="mt-1 text-[11px] text-surface-500">
+                              {t('va.rotateOrder', { list: [current, ...extras].filter(Boolean).map((url) => url.replace(/^https?:\/\//, '')).join(' → ') })}
+                            </p>
                           )}
                         </div>
                       )

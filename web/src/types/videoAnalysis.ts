@@ -108,7 +108,10 @@ export interface VideoAnalysisSettings {
   enabled: boolean
   scene_base_url: string
   structure_base_url: string
-  /** 额外节点（不含主节点）。由「从 V-Scheduler 发现」勾选生成。 */
+  /** 本地节点地址：选远端节点后主地址会被覆盖，靠它保留本地选项。 */
+  scene_local_url?: string
+  structure_local_url?: string
+  /** 额外节点（不含主节点）。顺序轮转时按此顺序分摊。 */
   scene_base_urls?: string[]
   structure_base_urls?: string[]
   remote_video_enabled: boolean

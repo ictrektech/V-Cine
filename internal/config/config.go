@@ -161,6 +161,10 @@ type VideoAnalysisConfig struct {
 	Enabled          bool   `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
 	SceneBaseURL     string `mapstructure:"scene_base_url" yaml:"scene_base_url" json:"scene_base_url"`
 	StructureBaseURL string `mapstructure:"structure_base_url" yaml:"structure_base_url" json:"structure_base_url"`
+	// SceneLocalURL / StructureLocalURL 记住本地节点地址。主地址被远端节点覆盖后，
+	// 本地节点仍需作为选项保留；它不参与提交，只供界面回选。
+	SceneLocalURL     string `mapstructure:"scene_local_url" yaml:"scene_local_url" json:"scene_local_url"`
+	StructureLocalURL string `mapstructure:"structure_local_url" yaml:"structure_local_url" json:"structure_local_url"`
 	// SceneBaseURLs / StructureBaseURLs 是额外节点。提交时按轮转分摊，失败自动换下一个；
 	// 上面两个单值地址仍是第一个节点，保持单节点配置不变。
 	SceneBaseURLs       []string `mapstructure:"scene_base_urls" yaml:"scene_base_urls,omitempty" json:"scene_base_urls,omitempty"`
@@ -870,8 +874,7 @@ func Load() (*Config, error) {
 
 	// 10. 视频分析配置采用安全的保守兜底。URL 和路径的严格校验在创建
 	// 外部客户端/路径映射器时执行，使功能关闭时不会阻断现有服务启动。
-	cfg.VideoAnalysis.SceneBaseURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.SceneBaseURL), "/")
-	cfg.VideoAnalysis.StructureBaseURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.StructureBaseURL), "/")
+	normalizeVideoAnalysisURLs(cfg)
 	// 结构化产物默认跟随 cache 目录，便于 Docker 挂载与全局统一管理
 	assetDir := strings.TrimSpace(cfg.VideoAnalysis.AssetDir)
 	if assetDir == "" {
@@ -1787,4 +1790,19 @@ func generateRandomSecret(length int) string {
 		b[i] = charset[int(b[i])%len(charset)]
 	}
 	return string(b)
+}
+
+// normalizeVideoAnalysisURLs 统一去掉地址尾部斜杠，并为旧配置补上本地节点地址。
+func normalizeVideoAnalysisURLs(cfg *Config) {
+	cfg.VideoAnalysis.SceneBaseURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.SceneBaseURL), "/")
+	cfg.VideoAnalysis.StructureBaseURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.StructureBaseURL), "/")
+	// 本地节点地址未单独记录时（旧配置）默认就是主地址：升级后本地选项不会消失。
+	cfg.VideoAnalysis.SceneLocalURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.SceneLocalURL), "/")
+	if cfg.VideoAnalysis.SceneLocalURL == "" {
+		cfg.VideoAnalysis.SceneLocalURL = cfg.VideoAnalysis.SceneBaseURL
+	}
+	cfg.VideoAnalysis.StructureLocalURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.StructureLocalURL), "/")
+	if cfg.VideoAnalysis.StructureLocalURL == "" {
+		cfg.VideoAnalysis.StructureLocalURL = cfg.VideoAnalysis.StructureBaseURL
+	}
 }

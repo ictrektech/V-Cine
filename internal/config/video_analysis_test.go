@@ -174,3 +174,26 @@ func TestVideoAnalysisCandidates(t *testing.T) {
 		t.Fatalf("structure candidates = %v", got)
 	}
 }
+
+// TestVideoAnalysisLocalURLDefaults 验证：旧配置没有本地节点地址时默认取主地址，
+// 已有独立记录时不被主地址覆盖（否则选了远端节点本地选项就消失）。
+func TestVideoAnalysisLocalURLDefaults(t *testing.T) {
+	legacy := &Config{VideoAnalysis: VideoAnalysisConfig{
+		SceneBaseURL: "http://scene-detection:8910", StructureBaseURL: "http://structure:8911/",
+	}}
+	normalizeVideoAnalysisURLs(legacy)
+	if legacy.VideoAnalysis.SceneLocalURL != "http://scene-detection:8910" {
+		t.Fatalf("scene local = %q", legacy.VideoAnalysis.SceneLocalURL)
+	}
+	if legacy.VideoAnalysis.StructureLocalURL != "http://structure:8911" {
+		t.Fatalf("structure local = %q", legacy.VideoAnalysis.StructureLocalURL)
+	}
+
+	remote := &Config{VideoAnalysis: VideoAnalysisConfig{
+		SceneBaseURL: "http://10.0.0.21:48910", SceneLocalURL: "http://scene-detection:8910",
+	}}
+	normalizeVideoAnalysisURLs(remote)
+	if remote.VideoAnalysis.SceneLocalURL != "http://scene-detection:8910" {
+		t.Fatalf("scene local should keep its own value, got %q", remote.VideoAnalysis.SceneLocalURL)
+	}
+}
