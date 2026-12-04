@@ -19,12 +19,18 @@ import { cn } from '@/lib/utils'
 import { routes } from '@/lib/routes'
 import type { VideoAnalysisDetailedStats, VideoAnalysisStatistics, VideoAnalysisStatus, VideoAnalysisTask } from '@/types/videoAnalysis'
 import VideoAnalysisResultDrawer from './VideoAnalysisResultDrawer'
-import { formatVideoAnalysisError, formatVideoAnalysisTime, videoAnalysisStageKeys, videoAnalysisStatusKeys, videoAnalysisStatusMeta } from './videoAnalysisResultUtils'
+import { formatNodeLabel, formatVideoAnalysisError, formatVideoAnalysisTime, videoAnalysisStageKeys, videoAnalysisStatusKeys, videoAnalysisStatusMeta } from './videoAnalysisResultUtils'
 
 const statusFilters: Array<{ value: '' | VideoAnalysisStatus; labelKey: string }> = [
   { value: '', labelKey: 'vat.statusAll' }, { value: 'queued', labelKey: 'vat.statusQueued' }, { value: 'running', labelKey: 'vat.statusRunning' },
   { value: 'succeeded', labelKey: 'vat.statusSucceeded' }, { value: 'partial', labelKey: 'vat.statusPartial' }, { value: 'failed', labelKey: 'vat.statusFailed' },
 ]
+
+// stageNode 当前阶段实际执行的节点；describe 跟 structure 走同一台机器。
+function stageNode(task: VideoAnalysisTask): string {
+  const base = task.stage === 'detect' ? task.detect_job_base : task.structure_job_base
+  return formatNodeLabel(base)
+}
 
 function StatusBadge({ status }: { status: VideoAnalysisStatus }) {
   const { t } = useTranslation()
@@ -366,7 +372,14 @@ export default function VideoAnalysisTaskTab({ disabled = false, disabledReason 
                         <div className="mt-1 text-xs text-muted-foreground">{task.trigger === 'auto' ? t('vat.triggerAuto') : t('vat.triggerManual')} · {formatVideoAnalysisTime(task.created_at)}</div>
                         {task.status === 'running' && (
                           <div className="mt-1.5 flex items-center gap-2 text-xs">
-                            <span className="text-muted-foreground">{t(videoAnalysisStageKeys[task.stage] || 'vat.stageDone')} {Math.round(task.progress)}%</span>
+                            <span className="text-muted-foreground">
+                              {t(videoAnalysisStageKeys[task.stage] || 'vat.stageDone')} {Math.round(task.progress)}%
+                              {stageNode(task) && (
+                                <span className="ml-2 font-mono text-[11px] text-surface-500" title={stageNode(task)}>
+                                  {stageNode(task)}
+                                </span>
+                              )}
+                            </span>
                             <div className="h-1.5 w-32 overflow-hidden rounded-full bg-secondary"><div className="h-full bg-primary transition-all" style={{ width: `${Math.max(0, Math.min(100, task.progress))}%` }} /></div>
                           </div>
                         )}

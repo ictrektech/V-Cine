@@ -15,6 +15,9 @@ export interface VideoAnalysisTask {
   progress: number
   detect_job_id: string
   structure_job_id: string
+  /** 提交 detect / structure job 的节点地址；空表示历史任务 */
+  detect_job_base?: string
+  structure_job_base?: string
   describe_job_id: string
   video_hash: string
   error_code: string
@@ -52,6 +55,9 @@ export interface VideoAnalysisWorkflow {
   error_message?: string
   /** 场景描述阶段缺少的模型名（上游 error.detail.model，旧版为 model-hub/xxx） */
   missing_model?: string
+  /** 该阶段实际执行的节点地址（多节点时用于展示） */
+  detect_job_base?: string
+  structure_job_base?: string
   started_at?: string | null
   finished_at?: string | null
   created_at: string
@@ -102,9 +108,31 @@ export interface VideoAnalysisSettings {
   enabled: boolean
   scene_base_url: string
   structure_base_url: string
+  /** 额外节点（不含主节点）。由「从 V-Scheduler 发现」勾选生成。 */
+  scene_base_urls?: string[]
+  structure_base_urls?: string[]
   remote_video_enabled: boolean
   asset_dir: string
   describe_enabled: boolean
+}
+
+/** V-Scheduler 节点上的视频分析服务探测结果。 */
+export interface VideoAnalysisCandidateNode {
+  node_id: string
+  name: string
+  address: string
+  status: string
+  profile: string
+  scene_url: string
+  scene_ok: boolean
+  scene_error?: string
+  scene_selected: boolean
+  scene_primary: boolean
+  structure_url: string
+  structure_ok: boolean
+  structure_error?: string
+  structure_selected: boolean
+  structure_primary: boolean
 }
 
 export interface VideoAnalysisWorker {
@@ -204,6 +232,11 @@ export interface VideoAnalysisHealthInfo {
   structure?: VideoAnalysisHealth | null
   scene_error?: string
   structure_error?: string
+  /** 只探测主节点地址的结果；多节点时 scene/structure 是「任意节点可用」。 */
+  scene_primary?: VideoAnalysisHealth | null
+  structure_primary?: VideoAnalysisHealth | null
+  scene_primary_error?: string
+  structure_primary_error?: string
   embedding_mode?: string
   embedding_model?: string
   embedding_available?: boolean

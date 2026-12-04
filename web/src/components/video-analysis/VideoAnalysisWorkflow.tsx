@@ -5,13 +5,14 @@ import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/Toast'
 import { useTranslation } from '@/i18n'
 import type { VideoAnalysisStageStatus, VideoAnalysisWorkflow as WorkflowData } from '@/types/videoAnalysis'
-import { formatVideoAnalysisError, formatVideoAnalysisSeconds } from './videoAnalysisResultUtils'
+import { formatNodeLabel, formatVideoAnalysisError, formatVideoAnalysisSeconds } from './videoAnalysisResultUtils'
 import ModelHubDownloadNotice from './ModelHubDownloadNotice'
 
+// node 是该阶段实际执行的节点；describe 与 structure 在同一台机器上。
 const stagesOf = (wf: WorkflowData) => [
-  { key: 'detect', status: wf.detect_status, duration: wf.stage_timings?.detect },
-  { key: 'structure', status: wf.structure_status, duration: wf.stage_timings?.structure },
-  { key: 'describe', status: wf.describe_status, duration: wf.stage_timings?.describe },
+  { key: 'detect', status: wf.detect_status, duration: wf.stage_timings?.detect, node: formatNodeLabel(wf.detect_job_base) },
+  { key: 'structure', status: wf.structure_status, duration: wf.stage_timings?.structure, node: formatNodeLabel(wf.structure_job_base) },
+  { key: 'describe', status: wf.describe_status, duration: wf.stage_timings?.describe, node: formatNodeLabel(wf.structure_job_base) },
 ]
 
 const POLL_INTERVAL = 3000
@@ -53,7 +54,7 @@ export default function VideoAnalysisWorkflow({ taskId }: Props) {
   const { t } = useTranslation()
   const [workflow, setWorkflow] = useState<WorkflowData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [stages, setStages] = useState<Array<{ key: string; status: VideoAnalysisStageStatus; duration?: number }>>([])
+  const [stages, setStages] = useState<Array<{ key: string; status: VideoAnalysisStageStatus; duration?: number; node?: string }>>([])
   const [running, setRunning] = useState<string | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fetchRef = useRef<() => void>()
@@ -211,6 +212,9 @@ export default function VideoAnalysisWorkflow({ taskId }: Props) {
                   <StageStatusLabel status={isRunning ? 'running' : s.status} />
                   {typeof s.duration === 'number' && (
                     <span className="text-xs text-muted-foreground" title={t('vat.stageDurationTitle')}>{formatVideoAnalysisSeconds(s.duration)}</span>
+                  )}
+                  {s.node && (
+                    <span className="font-mono text-[11px] text-surface-500" title={t('vat.stageNodeTitle')}>{s.node}</span>
                   )}
                 </div>
               </div>

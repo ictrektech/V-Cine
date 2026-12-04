@@ -122,3 +122,8 @@ export function formatVideoAnalysisError(message?: string | null, translate?: TF
   text = formatUpstreamError(text, translate) ?? text
   return dedupeMessageSegments(text, translate)
 }
+
+// 节点地址去掉协议前缀，只留 host:port。多节点时用于展示「哪个节点在处理」。
+export function formatNodeLabel(base?: string): string {
+  return (base || '').replace(/^https?:\/\//, '').replace(/\/+$/, '')
+}

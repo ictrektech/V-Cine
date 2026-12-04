@@ -1,6 +1,7 @@
 import api from './client'
 import type {
   VideoAnalysisBatchResult,
+  VideoAnalysisCandidateNode,
   VideoAnalysisDetailedStats,
   VideoAnalysisComputeNodesPayload,
   VideoAnalysisWorkerRow,
@@ -55,6 +56,10 @@ export const videoAnalysisApi = {
 
   updateSettings: (data: VideoAnalysisSettings) =>
     api.put('/admin/video-analysis/settings', data),
+
+  /** 列出 V-Scheduler 节点并探测哪些节点装着视频分析服务。 */
+  availableNodes: () =>
+    api.get<{ data: { items: VideoAnalysisCandidateNode[] } }>('/admin/video-analysis/available-nodes'),
 
   getComputeScheduler: () =>
     api.get<{ data: VideoAnalysisComputeSchedulerSettings }>('/admin/video-analysis/compute-scheduler'),
