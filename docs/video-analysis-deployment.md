@@ -260,3 +260,47 @@ video_analysis:
 - `Video analysis describe stage completed`：场景描述完成
 - `Video analysis task completed successfully`：任务成功完成
 - `Video analysis task failed`：任务失败
+
+## 多节点（可选）
+
+把场景检测和结构化分摊到多台机器：在 `scene_base_urls` / `structure_base_urls` 里列出额外节点。
+
+```yaml
+video_analysis:
+  enabled: true
+  scene_base_url: "http://192.168.1.20:8910"     # 第一个节点
+  scene_base_urls:
+    - "http://192.168.1.21:8910"                 # 额外节点
+  structure_base_url: "http://192.168.1.20:8911"
+  structure_base_urls:
+    - "http://192.168.1.22:8911"
+  max_concurrent: 6                              # 多节点时调大，否则只有 2 个任务在跑
+```
+
+规则：
+- 单值地址始终是第一个节点。只配单值即为原来的单节点行为。
+- 提交按轮转分摊到各候选地址；某个地址提交失败时自动换下一个。
+- 实际接受 job 的节点地址记录在任务行（`detect_job_base` / `structure_job_base`），后续轮询、产物下载、释放都回到该节点。
+- 场景描述（describe）跟随 structure job 所在节点，不会另选节点。
+- `max_concurrent` 是 V-Cine 侧同时在跑的整个任务数，与节点数量无关。多节点不调大它不会提速。
+
+**跨机前提**：每个节点都必须能访问 `media_base_url`（默认 `http://nowen-video:8080`，即本机 compose 服务名）。异机部署时用环境变量改成 V-Cine 主机的可达地址后重启：
+
+```bash
+VCINE_VIDEO_ANALYSIS_MEDIA_BASE_URL=http://192.168.1.10:8080
+```
+
+每个地址都要能跑对应角色的服务。场景检测服务监听 8910、结构化服务监听 8911（宿主端口默认 48910 / 48911，可在安装时修改）。节点是否存活按提交时是否成功判断，V-Cine 不额外做周期性健康探测。
+
+### 界面里选节点
+
+「视频分析」设置抽屉里只有一张「节点」卡片，本地节点和远端节点在同一张列表里：
+
+- **本地节点**（主节点）：行内只读显示两个地址，点右侧「编辑」展开输入框；对应下面的 `scene_base_url` / `structure_base_url`。
+- **其他节点**：清单来自 V-Scheduler，是否装了视频分析服务由逐节点请求 `/api/health` 判定。只有探测通过的节点能勾选。
+- 勾选会同时写入 `scene_base_urls` 与 `structure_base_urls`，地址按安装默认端口拼接：场景检测 `http://<节点地址>:48910`，结构化 `http://<节点地址>:48911`。
+- 本地地址为空时，第一个勾选的节点直接成为主节点，不用手填。
+- 读不到节点清单时页面提示先到「节点管理」配置 V-Scheduler 地址与 token。
+- 「发现节点」按钮可重新探测。
+
+提交时按轮转分摊到各节点。限制：安装时改过宿主端口的节点探测不到，只能手填地址。V-Scheduler 的 `/managed-nodes` 不含「哪台机器装了什么应用」，所以没有别的判定依据。

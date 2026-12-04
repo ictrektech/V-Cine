@@ -13,6 +13,8 @@
 **不在范围**
 
 - 场景检测与视频结构化归外部服务，v-cine 只调它的接口，不登记它们的 executor。
+  多节点的做法是 `video_analysis.scene_base_urls` / `structure_base_urls` 直连，
+  不经过 V-Scheduler，见[视频分析部署指南](video-analysis-deployment.md#多节点可选)。
 - Worker 模式已实现骨架：`/healthz`、`/scheduler/capabilities`、
   `/scheduler/executions/{attempt}/{start,inspect,cancel}`。
   执行请求返回 `501 NO_TASK_TYPES_REGISTERED`，因为还没有自有任务类型。
