@@ -140,7 +140,7 @@ func (s *VideoAnalysisService) runRemoteDescribeStage(ctx context.Context, task 
 	if err != nil {
 		return s.completeDescribePartial(task, fmt.Errorf("describe stage: %w", err), "")
 	}
-	describeResult, err := s.waitForJobWithProgress(ctx, describeJob, s.client.GetDescribeJob, s.jobProgressUpdater(task, 90, 100))
+	describeResult, err := s.waitForJobWithProgress(ctx, describeJob, s.describeJobGetter(task), s.jobProgressUpdater(task, 90, 100))
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warnw("Video analysis describe stage failed",

@@ -33,11 +33,11 @@ func TestSubmitStructureJobSendsVideoPathAndDetectJobID(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := client.SubmitStructureJob(context.Background(), StructureJobRequest{
+	job, err := client.SubmitStructureJob(context.Background(), "", StructureJobRequest{
 		VideoPath: "/photos/movie.mp4", DetectJobID: "detect-1", FrameGrid: true,
 	})
 	if err != nil {
@@ -49,7 +49,7 @@ func TestSubmitStructureJobSendsVideoPathAndDetectJobID(t *testing.T) {
 }
 
 func TestSubmitStructureJobValidatesInput(t *testing.T) {
-	client, err := NewVideoAnalysisClient("http://scene.test", "http://structure.test", http.DefaultClient)
+	client, err := NewVideoAnalysisClient([]string{"http://scene.test"}, []string{"http://structure.test"}, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestSubmitStructureJobValidatesInput(t *testing.T) {
 		{DetectJobID: "detect-1"},
 		{VideoPath: "/photos/movie.mp4"},
 	} {
-		if _, err := client.SubmitStructureJob(context.Background(), request); err == nil {
+		if _, err := client.SubmitStructureJob(context.Background(), "", request); err == nil {
 			t.Fatalf("SubmitStructureJob(%+v) should fail", request)
 		}
 	}
@@ -81,11 +81,11 @@ func TestSubmitDescribeJobSendsStructureJobID(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := client.SubmitDescribeJob(context.Background(), DescribeJobRequest{StructureJobID: "structure-1", Force: true})
+	job, err := client.SubmitDescribeJob(context.Background(), "", DescribeJobRequest{StructureJobID: "structure-1", Force: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +95,11 @@ func TestSubmitDescribeJobSendsStructureJobID(t *testing.T) {
 }
 
 func TestSubmitDescribeJobValidatesInput(t *testing.T) {
-	client, err := NewVideoAnalysisClient("http://scene.test", "http://structure.test", http.DefaultClient)
+	client, err := NewVideoAnalysisClient([]string{"http://scene.test"}, []string{"http://structure.test"}, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.SubmitDescribeJob(context.Background(), DescribeJobRequest{}); err == nil {
+	if _, err := client.SubmitDescribeJob(context.Background(), "", DescribeJobRequest{}); err == nil {
 		t.Fatal("SubmitDescribeJob should require video_hash")
 	}
 }
@@ -119,7 +119,7 @@ func TestVideoAnalysisClientChecksHTTPAndBusinessStatus(t *testing.T) {
 				writeAnalysisResponse(t, w, tc.httpStatus, tc.code, "failed", map[string]any{"status": "ok"})
 			}))
 			defer server.Close()
-			client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+			client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +144,7 @@ func TestVideoAnalysisClientRejectsCrossOriginPollURL(t *testing.T) {
 				})
 			}))
 			defer server.Close()
-			client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+			client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -157,7 +157,7 @@ func TestVideoAnalysisClientRejectsCrossOriginPollURL(t *testing.T) {
 
 func TestNewVideoAnalysisClientRejectsUnsafeBaseURL(t *testing.T) {
 	for _, raw := range []string{"", "localhost:8910", "ftp://localhost:8910", "http://user:pass@localhost:8910"} {
-		if _, err := NewVideoAnalysisClient(raw, "http://localhost:8911", nil); err == nil {
+		if _, err := NewVideoAnalysisClient([]string{raw}, []string{"http://localhost:8911"}, nil); err == nil {
 			t.Fatalf("NewVideoAnalysisClient(%q) should fail", raw)
 		}
 	}
@@ -171,7 +171,7 @@ func TestVideoAnalysisClientRejectsMalformedJSON(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestVideoAnalysisClientRejectsOversizedResponse(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestVideoAnalysisClientSurfacesRequestTimeout(t *testing.T) {
 	defer server.Close()
 
 	httpClient := &http.Client{Timeout: 50 * time.Millisecond}
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, httpClient)
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, httpClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,32 +229,32 @@ func TestVideoAnalysisClientSurfacesRequestTimeout(t *testing.T) {
 }
 
 func TestVideoAnalysisClientSetBaseURLs(t *testing.T) {
-	client, err := NewVideoAnalysisClient("http://old-scene:8910", "http://old-structure:8911", http.DefaultClient)
+	client, err := NewVideoAnalysisClient([]string{"http://old-scene:8910"}, []string{"http://old-structure:8911"}, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := client.SetBaseURLs("http://new-scene:8910", "http://new-structure:8911"); err != nil {
+	if err := client.SetBaseURLs([]string{"http://new-scene:8910"}, []string{"http://new-structure:8911"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := client.sceneBase.Load().String(); got != "http://new-scene:8910" {
+	if got := strings.Join(client.SceneBaseURLs(), ","); got != "http://new-scene:8910" {
 		t.Fatalf("scene base = %q, want %q", got, "http://new-scene:8910")
 	}
-	if got := client.structureBase.Load().String(); got != "http://new-structure:8911" {
+	if got := strings.Join(client.StructureBaseURLs(), ","); got != "http://new-structure:8911" {
 		t.Fatalf("structure base = %q, want %q", got, "http://new-structure:8911")
 	}
 }
 
 func TestVideoAnalysisClientSetBaseURLsRejectsInvalid(t *testing.T) {
-	client, err := NewVideoAnalysisClient("http://old-scene:8910", "http://old-structure:8911", http.DefaultClient)
+	client, err := NewVideoAnalysisClient([]string{"http://old-scene:8910"}, []string{"http://old-structure:8911"}, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := client.SetBaseURLs("://bad", "http://ok:8911"); err == nil {
+	if err := client.SetBaseURLs([]string{"://bad"}, []string{"http://ok:8911"}); err == nil {
 		t.Fatal("expected invalid scene URL error")
 	}
-	if got := client.sceneBase.Load().String(); got != "http://old-scene:8910" {
+	if got := strings.Join(client.SceneBaseURLs(), ","); got != "http://old-scene:8910" {
 		t.Fatalf("scene base should remain unchanged, got %q", got)
 	}
 }
@@ -282,12 +282,12 @@ func TestDownloadStructureArtifactExtractsTarAndVerifiesSizes(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	if err := client.DownloadStructureArtifact(context.Background(), "structure-1", dst, artifact); err != nil {
+	if err := client.DownloadStructureArtifact(context.Background(), "", "structure-1", dst, artifact); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dst, "manifest.json"))
@@ -317,11 +317,11 @@ func TestDownloadStructureArtifactRejectsSizeMismatch(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.DownloadStructureArtifact(context.Background(), "structure-1", t.TempDir(), artifact); err == nil {
+	if err := client.DownloadStructureArtifact(context.Background(), "", "structure-1", t.TempDir(), artifact); err == nil {
 		t.Fatal("expected size mismatch error")
 	}
 }
@@ -332,11 +332,11 @@ func TestDownloadStructureArtifactReturnsAPIErrorOnFailure(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = client.DownloadStructureArtifact(context.Background(), "structure-1", t.TempDir(), &VideoAnalysisArtifact{
+	err = client.DownloadStructureArtifact(context.Background(), "", "structure-1", t.TempDir(), &VideoAnalysisArtifact{
 		Files: []VideoAnalysisArtifactFile{{Path: "manifest.json", Size: 2}},
 	})
 	var apiErr *VideoAnalysisAPIError
@@ -357,11 +357,11 @@ func TestReleaseStructureJobSendsDeleteAndToleratesNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewVideoAnalysisClient(server.URL, server.URL, server.Client())
+	client, err := NewVideoAnalysisClient([]string{server.URL}, []string{server.URL}, server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.ReleaseStructureJob(context.Background(), "structure-1"); err != nil {
+	if err := client.ReleaseStructureJob(context.Background(), "", "structure-1"); err != nil {
 		t.Fatalf("release failed: %v", err)
 	}
 	if pathCalled != "/api/v2/video/structure/jobs/structure-1" {
@@ -372,11 +372,11 @@ func TestReleaseStructureJobSendsDeleteAndToleratesNotFound(t *testing.T) {
 		writeAnalysisResponse(t, w, http.StatusNotFound, 40401, "job not found", map[string]any{})
 	}))
 	defer server2.Close()
-	client2, err := NewVideoAnalysisClient(server2.URL, server2.URL, server2.Client())
+	client2, err := NewVideoAnalysisClient([]string{server2.URL}, []string{server2.URL}, server2.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client2.ReleaseStructureJob(context.Background(), "structure-1"); err != nil {
+	if err := client2.ReleaseStructureJob(context.Background(), "", "structure-1"); err != nil {
 		t.Fatalf("404 release should be idempotent: %v", err)
 	}
 }

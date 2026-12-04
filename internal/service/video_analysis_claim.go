@@ -38,7 +38,7 @@ func (s *VideoAnalysisService) claimArtifactForTask(task *model.VideoAnalysisTas
 		return fmt.Errorf("%w: artifact claim requires structure_job_id", errClaimStagingFailed)
 	}
 
-	tmp, err := s.downloadStructureArtifact(task.StructureJobID, artifact, s.assetDir)
+	tmp, err := s.downloadStructureArtifact(task.StructureJobBase, task.StructureJobID, artifact, s.assetDir)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errClaimStagingFailed, err)
 	}
@@ -66,7 +66,7 @@ func (s *VideoAnalysisService) claimArtifactForTask(task *model.VideoAnalysisTas
 
 // releaseStructureJob 释放服务端 staging 所有权（幂等，失败不致命，TTL 兜底）。
 func (s *VideoAnalysisService) releaseStructureJob(task *model.VideoAnalysisTask) {
-	if err := s.client.ReleaseStructureJob(context.Background(), task.StructureJobID); err != nil && s.logger != nil {
+	if err := s.client.ReleaseStructureJob(context.Background(), task.StructureJobBase, task.StructureJobID); err != nil && s.logger != nil {
 		s.logger.Warnw("Video analysis release structure job failed (TTL will clean)",
 			"task_id", task.ID,
 			"media_id", task.MediaID,
@@ -101,7 +101,7 @@ func (s *VideoAnalysisService) finalizeArtifactClaimLocked(task *model.VideoAnal
 // downloadStructureArtifact 下载到 assetDir/.tmp 下的唯一临时目录：
 // 与最终目录同文件系统，且 CleanOrphanStructure 会跳过隐藏的 .tmp，
 // 因此下载期间无需持有 cleanupMu。
-func (s *VideoAnalysisService) downloadStructureArtifact(jobID string, artifact *VideoAnalysisArtifact, assetDir string) (string, error) {
+func (s *VideoAnalysisService) downloadStructureArtifact(jobBase, jobID string, artifact *VideoAnalysisArtifact, assetDir string) (string, error) {
 	if err := os.MkdirAll(filepath.Join(assetDir, ".tmp"), 0o755); err != nil {
 		return "", fmt.Errorf("create artifact tmp dir: %w", err)
 	}
@@ -113,7 +113,7 @@ func (s *VideoAnalysisService) downloadStructureArtifact(jobID string, artifact 
 		_ = os.RemoveAll(tmp)
 		return "", fmt.Errorf("chmod artifact tmp dir: %w", err)
 	}
-	if err := s.client.DownloadStructureArtifact(context.Background(), jobID, tmp, artifact); err != nil {
+	if err := s.client.DownloadStructureArtifact(context.Background(), jobBase, jobID, tmp, artifact); err != nil {
 		_ = os.RemoveAll(tmp)
 		return "", err
 	}

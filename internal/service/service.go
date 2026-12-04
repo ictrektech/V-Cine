@@ -438,8 +438,8 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 			return nil, nil
 		}
 		analysisClient, clientErr := NewVideoAnalysisClient(
-			cfg.VideoAnalysis.SceneBaseURL,
-			cfg.VideoAnalysis.StructureBaseURL,
+			cfg.VideoAnalysis.SceneURLList(),
+			cfg.VideoAnalysis.StructureURLList(),
 			nil,
 		)
 		if clientErr != nil {

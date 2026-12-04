@@ -122,6 +122,14 @@ video_analysis:
   enabled: false
   scene_base_url: http://scene-detection:8910
   structure_base_url: http://structure:8911
+  # 额外节点（可选）。提交时按轮转分摊到各节点，某个节点不通会自动换下一个。
+  # 上面的单值地址始终是第一个节点，单节点部署无需改动。
+  # 跨机时所有节点都必须能访问 media_base_url（默认 http://nowen-video:8080）。
+  # scene_base_urls:
+  #   - http://192.168.1.21:48910
+  # structure_base_urls:
+  #   - http://192.168.1.22:48911
+  # 注意：描述（describe）跟随 structure job 所在节点，不会另选节点。
   # detect/structure 回源拉流的媒体源地址不在配置文件中设置：
   # 默认 http://nowen-video:8080（compose 网络别名，自托管同网络部署自动解析）；
   # vos 部署由 compose 自动注入 VCINE_VIDEO_ANALYSIS_MEDIA_BASE_URL，异机/异网拓扑改该 env 后重启
@@ -130,6 +138,8 @@ video_analysis:
   # 远程视频（webdav/alist/s3）结构化分析：默认关闭，开启后会消耗带宽且较慢
   remote_video_enabled: false
   # V-Cine 自己的结构化产物数据目录（默认跟随 cache_dir/structure，一般无需配置）
+  # 同时分析的视频数量（worker 数）。多节点时把它调大才用得上多节点算力：
+  # 这个值限制 V-Cine 侧同时在跑的整个任务数，与节点数量无关。
   max_concurrent: 2
   poll_interval_seconds: 2
   job_timeout_minutes: 120

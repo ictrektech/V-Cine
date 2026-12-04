@@ -35,14 +35,15 @@ var errClaimStagingFailed = errors.New("claim staging dir failed")
 type EnsureServicesFn func() (*VideoAnalysisService, *VideoAnalysisWorker)
 
 type videoAnalysisExternalClient interface {
+	// 提交类方法的返回 ref 带 BaseURL（实际接受 job 的节点），后续轮询与产物操作必须带回去。
 	SubmitDetectJob(context.Context, DetectJobRequest) (*ExternalJobRef, error)
-	GetDetectJob(context.Context, string) (*ExternalJob, error)
-	SubmitStructureJob(context.Context, StructureJobRequest) (*ExternalJobRef, error)
-	GetStructureJob(context.Context, string) (*ExternalJob, error)
-	SubmitDescribeJob(context.Context, DescribeJobRequest) (*ExternalJobRef, error)
-	GetDescribeJob(context.Context, string) (*ExternalJob, error)
-	DownloadStructureArtifact(context.Context, string, string, *VideoAnalysisArtifact) error
-	ReleaseStructureJob(context.Context, string) error
+	GetDetectJob(ctx context.Context, base, jobID string) (*ExternalJob, error)
+	SubmitStructureJob(ctx context.Context, detectBase string, req StructureJobRequest) (*ExternalJobRef, error)
+	GetStructureJob(ctx context.Context, base, jobID string) (*ExternalJob, error)
+	SubmitDescribeJob(ctx context.Context, base string, req DescribeJobRequest) (*ExternalJobRef, error)
+	GetDescribeJob(ctx context.Context, base, jobID string) (*ExternalJob, error)
+	DownloadStructureArtifact(ctx context.Context, base, jobID, dstDir string, artifact *VideoAnalysisArtifact) error
+	ReleaseStructureJob(ctx context.Context, base, jobID string) error
 }
 
 // VideoAnalysisExternalClient 外部视频分析客户端。
@@ -150,8 +151,12 @@ func NewVideoAnalysisService(
 	if appCfg != nil {
 		// 记录服务启动时实际使用的配置；运行期修改配置不影响已启动的服务。
 		s.enabled = appCfg.VideoAnalysis.Enabled
-		s.sceneBaseURL = appCfg.VideoAnalysis.SceneBaseURL
-		s.structureBaseURL = appCfg.VideoAnalysis.StructureBaseURL
+		if list := appCfg.VideoAnalysis.SceneURLList(); len(list) > 0 {
+			s.sceneBaseURL = list[0]
+		}
+		if list := appCfg.VideoAnalysis.StructureURLList(); len(list) > 0 {
+			s.structureBaseURL = list[0]
+		}
 	}
 	return s
 }
@@ -181,24 +186,26 @@ func (s *VideoAnalysisService) SetVFSManager(vfsMgr *VFSManager) {
 	s.vfsMgr = vfsMgr
 }
 
-// SetBaseURLs 热更新运行中的 Scene / Structure 服务地址，保存后立即生效。
-func (s *VideoAnalysisService) SetBaseURLs(sceneBaseURL, structureBaseURL string) error {
-	sceneBase, err := normalizeAnalysisBaseURL(sceneBaseURL)
+// SetBaseURLs 热更新运行中的 Scene / Structure 候选地址，保存后立即生效。
+func (s *VideoAnalysisService) SetBaseURLs(sceneBaseURLs, structureBaseURLs []string) error {
+	sceneBases, err := normalizeAnalysisBaseURLs(sceneBaseURLs)
 	if err != nil {
 		return fmt.Errorf("invalid scene base URL: %w", err)
 	}
-	structureBase, err := normalizeAnalysisBaseURL(structureBaseURL)
+	structureBases, err := normalizeAnalysisBaseURLs(structureBaseURLs)
 	if err != nil {
 		return fmt.Errorf("invalid structure base URL: %w", err)
 	}
-	if updater, ok := s.client.(interface{ SetBaseURLs(string, string) error }); ok {
-		if err := updater.SetBaseURLs(sceneBase.String(), structureBase.String()); err != nil {
+	if updater, ok := s.client.(interface {
+		SetBaseURLs([]string, []string) error
+	}); ok {
+		if err := updater.SetBaseURLs(baseURLStrings(&sceneBases), baseURLStrings(&structureBases)); err != nil {
 			return err
 		}
 	}
 	s.mu.Lock()
-	s.sceneBaseURL = sceneBase.String()
-	s.structureBaseURL = structureBase.String()
+	s.sceneBaseURL = primaryBaseURL(sceneBases)
+	s.structureBaseURL = primaryBaseURL(structureBases)
 	s.mu.Unlock()
 	return nil
 }
@@ -259,6 +266,12 @@ type VideoAnalysisHealthInfo struct {
 	Structure        *VideoAnalysisHealth `json:"structure,omitempty"`
 	SceneError       string               `json:"scene_error,omitempty"`
 	StructureError   string               `json:"structure_error,omitempty"`
+	// ScenePrimary / StructurePrimary 只探测主节点地址。多节点时 Scene/Structure 是
+	// 「任意节点可用」，不能用来判定本地节点自己是否正常。
+	ScenePrimary          *VideoAnalysisHealth `json:"scene_primary,omitempty"`
+	StructurePrimary      *VideoAnalysisHealth `json:"structure_primary,omitempty"`
+	ScenePrimaryError     string               `json:"scene_primary_error,omitempty"`
+	StructurePrimaryError string               `json:"structure_primary_error,omitempty"`
 	// Embedding 后端健康（V-Scheduler → ML Server），未配置时为零值
 	EmbeddingMode      string `json:"embedding_mode,omitempty"`
 	EmbeddingModel     string `json:"embedding_model,omitempty"`
@@ -308,6 +321,22 @@ func (s *VideoAnalysisService) GetHealth(ctx context.Context) VideoAnalysisHealt
 			info.StructureError = err.Error()
 		} else {
 			info.Structure = structure
+		}
+	}
+
+	// 主节点单独探测：上面的检查只要任意一个候选节点应答就成功，不能用来代表本地节点。
+	if info.SceneBaseURL != "" {
+		if primary, err := CheckAnalysisHealth(ctx, info.SceneBaseURL, true, analysisPrimaryHealthTimeout); err != nil {
+			info.ScenePrimaryError = err.Error()
+		} else {
+			info.ScenePrimary = primary
+		}
+	}
+	if info.StructureBaseURL != "" {
+		if primary, err := CheckAnalysisHealth(ctx, info.StructureBaseURL, false, analysisPrimaryHealthTimeout); err != nil {
+			info.StructurePrimaryError = err.Error()
+		} else {
+			info.StructurePrimary = primary
 		}
 	}
 	return info
@@ -819,7 +848,7 @@ func (s *VideoAnalysisService) run(ctx context.Context, task *model.VideoAnalysi
 		return err
 	}
 	structureProgress := s.jobProgressUpdater(task, 50, 90)
-	structureResult, err := s.waitForJobWithProgress(ctx, structureJob, s.client.GetStructureJob, structureProgress)
+	structureResult, err := s.waitForJobWithProgress(ctx, structureJob, s.structureJobGetter(task), structureProgress)
 	if err != nil && !task.FallbackUsed && shouldFallbackToScenes(err) {
 		if s.logger != nil {
 			s.logger.Infow("Video analysis structure stage using scenes fallback",
@@ -831,12 +860,13 @@ func (s *VideoAnalysisService) run(ctx context.Context, task *model.VideoAnalysi
 		}
 		task.FallbackUsed = true
 		task.StructureJobID = ""
+		task.StructureJobBase = ""
 		if persistErr := s.persist(task); persistErr != nil {
 			return persistErr
 		}
 		structureJob, err = s.submitStructureWithScenes(ctx, task, detectResult)
 		if err == nil {
-			structureResult, err = s.waitForJobWithProgress(ctx, structureJob, s.client.GetStructureJob, structureProgress)
+			structureResult, err = s.waitForJobWithProgress(ctx, structureJob, s.structureJobGetter(task), structureProgress)
 		}
 	}
 	if err != nil {
@@ -954,6 +984,7 @@ func (s *VideoAnalysisService) ensureDetectJob(ctx context.Context, task *model.
 		return "", fmt.Errorf("submit detect job: %w", err)
 	}
 	task.DetectJobID = job.JobID
+	task.DetectJobBase = job.BaseURL
 	task.Progress = 5
 	if err := s.persist(task); err != nil {
 		return "", err
@@ -962,6 +993,7 @@ func (s *VideoAnalysisService) ensureDetectJob(ctx context.Context, task *model.
 		s.logger.Infow("Video analysis detect job submitted",
 			"task_id", task.ID,
 			"detect_job_id", job.JobID,
+			"base_url", job.BaseURL,
 			"video_path", task.MappedVideoPath,
 		)
 	}
@@ -978,7 +1010,7 @@ func (s *VideoAnalysisService) ensureStructureJob(ctx context.Context, task *mod
 		}
 		return task.StructureJobID, nil
 	}
-	job, err := s.client.SubmitStructureJob(ctx, StructureJobRequest{
+	job, err := s.client.SubmitStructureJob(ctx, task.DetectJobBase, StructureJobRequest{
 		VideoPath: task.MappedVideoPath, DetectJobID: task.DetectJobID,
 		FrameGrid: true, GridRows: 3, GridCols: 3,
 	})
@@ -1007,6 +1039,7 @@ func (s *VideoAnalysisService) ensureStructureJob(ctx context.Context, task *mod
 		return "", fmt.Errorf("submit structure job: %w", err)
 	}
 	task.StructureJobID = job.JobID
+	task.StructureJobBase = job.BaseURL
 	if err := s.persist(task); err != nil {
 		return "", err
 	}
@@ -1014,6 +1047,7 @@ func (s *VideoAnalysisService) ensureStructureJob(ctx context.Context, task *mod
 		s.logger.Infow("Video analysis structure job submitted",
 			"task_id", task.ID,
 			"structure_job_id", job.JobID,
+			"base_url", job.BaseURL,
 			"detect_job_id", task.DetectJobID,
 		)
 	}
@@ -1027,7 +1061,8 @@ func (s *VideoAnalysisService) submitStructureWithScenes(ctx context.Context, ta
 	if err := json.Unmarshal(detectResult.Result, &result); err != nil || len(result.Scenes) == 0 {
 		return "", errors.New("detect result contains no scenes for structure fallback")
 	}
-	job, err := s.client.SubmitStructureJob(ctx, StructureJobRequest{
+	// 场景回退不依赖服务端 detect 状态，任何节点都能处理，故不指定优先主机。
+	job, err := s.client.SubmitStructureJob(ctx, "", StructureJobRequest{
 		VideoPath: task.MappedVideoPath, Scenes: result.Scenes,
 		FrameGrid: true, GridRows: 3, GridCols: 3,
 	})
@@ -1035,6 +1070,7 @@ func (s *VideoAnalysisService) submitStructureWithScenes(ctx context.Context, ta
 		return "", fmt.Errorf("submit structure fallback job: %w", err)
 	}
 	task.StructureJobID = job.JobID
+	task.StructureJobBase = job.BaseURL
 	if err := s.persist(task); err != nil {
 		return "", err
 	}
@@ -1111,7 +1147,7 @@ func (s *VideoAnalysisService) ensureDescribeJob(ctx context.Context, task *mode
 			}
 		}
 	}
-	job, err := s.client.SubmitDescribeJob(ctx, req)
+	job, err := s.client.SubmitDescribeJob(ctx, task.StructureJobBase, req)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warnw("Video analysis describe job submission failed",
@@ -1285,6 +1321,21 @@ func describeResultStatus(describeJSON []byte) string {
 
 func (s *VideoAnalysisService) waitForJob(ctx context.Context, jobID string, get func(context.Context, string) (*ExternalJob, error)) (*ExternalJob, error) {
 	return s.waitForJobWithProgress(ctx, jobID, get, nil)
+}
+
+// structureJobGetter 轮询时回到提交该 structure job 的节点。
+// 闭包在调用时读 task.StructureJobBase，场景回退重新提交后自然指向新节点。
+func (s *VideoAnalysisService) structureJobGetter(task *model.VideoAnalysisTask) func(context.Context, string) (*ExternalJob, error) {
+	return func(ctx context.Context, jobID string) (*ExternalJob, error) {
+		return s.client.GetStructureJob(ctx, task.StructureJobBase, jobID)
+	}
+}
+
+// describeJobGetter describe job 依赖 structure job 的服务端状态，必须回同一节点。
+func (s *VideoAnalysisService) describeJobGetter(task *model.VideoAnalysisTask) func(context.Context, string) (*ExternalJob, error) {
+	return func(ctx context.Context, jobID string) (*ExternalJob, error) {
+		return s.client.GetDescribeJob(ctx, task.StructureJobBase, jobID)
+	}
 }
 
 // waitForJobWithProgress 轮询外部 job；onPoll 在每次未结束时调用，
@@ -1864,22 +1915,24 @@ func (s *VideoAnalysisService) GetWorkflow(taskID string) (*WorkflowStatus, erro
 	}
 	ensureMissingModel(task)
 	return &WorkflowStatus{
-		TaskID:          task.ID,
-		MediaID:         task.MediaID,
-		MediaTitle:      task.MediaTitle,
-		Status:          task.Status,
-		Stage:           task.Stage,
-		Progress:        task.Progress,
-		DetectStatus:    task.DetectStatus,
-		StructureStatus: task.StructureStatus,
-		DescribeStatus:  task.DescribeStatus,
-		StageTimings:    task.StageTimings,
-		ErrorCode:       task.ErrorCode,
-		ErrorMessage:    task.ErrorMessage,
-		MissingModel:    task.MissingModel,
-		StartedAt:       task.StartedAt,
-		FinishedAt:      task.FinishedAt,
-		CreatedAt:       task.CreatedAt,
+		TaskID:           task.ID,
+		MediaID:          task.MediaID,
+		MediaTitle:       task.MediaTitle,
+		Status:           task.Status,
+		Stage:            task.Stage,
+		Progress:         task.Progress,
+		DetectStatus:     task.DetectStatus,
+		StructureStatus:  task.StructureStatus,
+		DescribeStatus:   task.DescribeStatus,
+		StageTimings:     task.StageTimings,
+		ErrorCode:        task.ErrorCode,
+		ErrorMessage:     task.ErrorMessage,
+		MissingModel:     task.MissingModel,
+		DetectJobBase:    task.DetectJobBase,
+		StructureJobBase: task.StructureJobBase,
+		StartedAt:        task.StartedAt,
+		FinishedAt:       task.FinishedAt,
+		CreatedAt:        task.CreatedAt,
 	}, nil
 }
 
@@ -2058,7 +2111,11 @@ func (s *VideoAnalysisService) ensureDetectResult(ctx context.Context, task *mod
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.waitForJob(ctx, detectJob, s.client.GetDetectJob)
+	// 闭包在调用时读 task.DetectJobBase，重新提交后自动指向新节点。
+	get := func(ctx context.Context, jobID string) (*ExternalJob, error) {
+		return s.client.GetDetectJob(ctx, task.DetectJobBase, jobID)
+	}
+	result, err := s.waitForJob(ctx, detectJob, get)
 	if err == nil {
 		return result, nil
 	}
@@ -2067,6 +2124,7 @@ func (s *VideoAnalysisService) ensureDetectResult(ctx context.Context, task *mod
 		return nil, err
 	}
 	task.DetectJobID = ""
+	task.DetectJobBase = ""
 	if perr := s.persist(task); perr != nil {
 		return nil, perr
 	}
@@ -2074,7 +2132,7 @@ func (s *VideoAnalysisService) ensureDetectResult(ctx context.Context, task *mod
 	if err != nil {
 		return nil, err
 	}
-	return s.waitForJob(ctx, detectJob, s.client.GetDetectJob)
+	return s.waitForJob(ctx, detectJob, get)
 }
 
 // runDetectStage 执行 Detect 阶段。
@@ -2097,16 +2155,17 @@ func (s *VideoAnalysisService) runStructureStage(ctx context.Context, task *mode
 		return err
 	}
 	structureProgress := s.jobProgressUpdater(task, 50, 90)
-	structureResult, err := s.waitForJobWithProgress(ctx, structureJob, s.client.GetStructureJob, structureProgress)
+	structureResult, err := s.waitForJobWithProgress(ctx, structureJob, s.structureJobGetter(task), structureProgress)
 	if err != nil && !task.FallbackUsed && shouldFallbackToScenes(err) {
 		task.FallbackUsed = true
 		task.StructureJobID = ""
+		task.StructureJobBase = ""
 		if persistErr := s.persist(task); persistErr != nil {
 			return persistErr
 		}
 		structureJob, err = s.submitStructureWithScenes(ctx, task, detectResult)
 		if err == nil {
-			structureResult, err = s.waitForJobWithProgress(ctx, structureJob, s.client.GetStructureJob, structureProgress)
+			structureResult, err = s.waitForJobWithProgress(ctx, structureJob, s.structureJobGetter(task), structureProgress)
 		}
 	}
 	if err != nil {
@@ -2159,7 +2218,10 @@ type WorkflowStatus struct {
 	ErrorCode       string             `json:"error_code,omitempty"`
 	ErrorMessage    string             `json:"error_message,omitempty"`
 	MissingModel    string             `json:"missing_model,omitempty"`
-	StartedAt       *time.Time         `json:"started_at,omitempty"`
-	FinishedAt      *time.Time         `json:"finished_at,omitempty"`
-	CreatedAt       time.Time          `json:"created_at"`
+	// DetectJobBase / StructureJobBase 是该阶段实际执行的节点；空表示尚未提交或历史任务。
+	DetectJobBase    string     `json:"detect_job_base,omitempty"`
+	StructureJobBase string     `json:"structure_job_base,omitempty"`
+	StartedAt        *time.Time `json:"started_at,omitempty"`
+	FinishedAt       *time.Time `json:"finished_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
 }

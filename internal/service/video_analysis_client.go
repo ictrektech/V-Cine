@@ -64,6 +64,9 @@ type ExternalJobRef struct {
 	JobID   string `json:"job_id"`
 	Status  string `json:"status"`
 	PollURL string `json:"poll_url"`
+	// BaseURL 是实际接受该 job 的节点地址，由客户端在提交后回填（不来自响应体）。
+	// 多节点时后续轮询、产物下载、释放都必须带回去。
+	BaseURL string `json:"-"`
 }
 
 type ExternalJobError struct {
@@ -107,17 +110,21 @@ func (e *VideoAnalysisAPIError) Error() string {
 }
 
 type VideoAnalysisClient struct {
-	sceneBase     atomic.Pointer[url.URL]
-	structureBase atomic.Pointer[url.URL]
-	httpClient    *http.Client
+	sceneBases     atomic.Pointer[[]*url.URL]
+	structureBases atomic.Pointer[[]*url.URL]
+	// next 轮转起点计数器：让连续提交分摊到不同节点。
+	next       atomic.Uint64
+	httpClient *http.Client
 }
 
-func NewVideoAnalysisClient(sceneBaseURL, structureBaseURL string, client *http.Client) (*VideoAnalysisClient, error) {
-	sceneBase, err := normalizeAnalysisBaseURL(sceneBaseURL)
+// NewVideoAnalysisClient 构造客户端。数组里第一个地址是主节点，后面是附加节点。
+// 空列表会在首次调用时返回明确错误，不会 panic。
+func NewVideoAnalysisClient(sceneBaseURLs, structureBaseURLs []string, client *http.Client) (*VideoAnalysisClient, error) {
+	sceneBases, err := normalizeAnalysisBaseURLs(sceneBaseURLs)
 	if err != nil {
 		return nil, fmt.Errorf("invalid scene base URL: %w", err)
 	}
-	structureBase, err := normalizeAnalysisBaseURL(structureBaseURL)
+	structureBases, err := normalizeAnalysisBaseURLs(structureBaseURLs)
 	if err != nil {
 		return nil, fmt.Errorf("invalid structure base URL: %w", err)
 	}
@@ -125,75 +132,74 @@ func NewVideoAnalysisClient(sceneBaseURL, structureBaseURL string, client *http.
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	c := &VideoAnalysisClient{httpClient: client}
-	c.sceneBase.Store(sceneBase)
-	c.structureBase.Store(structureBase)
+	c.sceneBases.Store(&sceneBases)
+	c.structureBases.Store(&structureBases)
 	return c, nil
 }
 
-// SetBaseURLs 热更新 Scene / Structure 服务地址，后续请求立即使用新地址。
-func (c *VideoAnalysisClient) SetBaseURLs(sceneBaseURL, structureBaseURL string) error {
-	sceneBase, err := normalizeAnalysisBaseURL(sceneBaseURL)
+// SetBaseURLs 热更新 Scene / Structure 候选地址，后续请求立即使用新地址。
+// 校验失败时不改动现有列表。
+func (c *VideoAnalysisClient) SetBaseURLs(sceneBaseURLs, structureBaseURLs []string) error {
+	sceneBases, err := normalizeAnalysisBaseURLs(sceneBaseURLs)
 	if err != nil {
 		return fmt.Errorf("invalid scene base URL: %w", err)
 	}
-	structureBase, err := normalizeAnalysisBaseURL(structureBaseURL)
+	structureBases, err := normalizeAnalysisBaseURLs(structureBaseURLs)
 	if err != nil {
 		return fmt.Errorf("invalid structure base URL: %w", err)
 	}
-	c.sceneBase.Store(sceneBase)
-	c.structureBase.Store(structureBase)
+	c.sceneBases.Store(&sceneBases)
+	c.structureBases.Store(&structureBases)
 	return nil
+}
+
+// SceneBaseURLs / StructureBaseURLs 返回当前候选地址（主节点在前），供配置展示与回写。
+func (c *VideoAnalysisClient) SceneBaseURLs() []string { return baseURLStrings(c.sceneBases.Load()) }
+func (c *VideoAnalysisClient) StructureBaseURLs() []string {
+	return baseURLStrings(c.structureBases.Load())
 }
 
 func (c *VideoAnalysisClient) SubmitDetectJob(ctx context.Context, request DetectJobRequest) (*ExternalJobRef, error) {
 	if strings.TrimSpace(request.VideoPath) == "" {
 		return nil, errors.New("video_path is required")
 	}
-	var result ExternalJobRef
-	if err := c.doJSON(ctx, http.MethodPost, c.sceneBase.Load(), "/api/v2/scenes/detect/jobs", request, &result); err != nil {
-		return nil, err
-	}
-	if err := c.validateJobRef(c.sceneBase.Load(), &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return c.submitJob(ctx, c.sceneBases.Load(), "", "/api/v2/scenes/detect/jobs", request)
 }
 
-func (c *VideoAnalysisClient) GetDetectJob(ctx context.Context, jobID string) (*ExternalJob, error) {
-	return c.getJob(ctx, c.sceneBase.Load(), "/api/v2/scenes/detect/jobs/", jobID)
+func (c *VideoAnalysisClient) GetDetectJob(ctx context.Context, base, jobID string) (*ExternalJob, error) {
+	return c.getJob(ctx, c.sceneBases.Load(), base, "/api/v2/scenes/detect/jobs/", jobID)
 }
 
-func (c *VideoAnalysisClient) SubmitStructureJob(ctx context.Context, request StructureJobRequest) (*ExternalJobRef, error) {
+// SubmitStructureJob 提交结构化 job。detectBase 是 detect 实际执行的节点：
+// 带 detect_job_id 时该 id 只在那个节点有效，所以优先选回同一台机器。
+func (c *VideoAnalysisClient) SubmitStructureJob(ctx context.Context, detectBase string, request StructureJobRequest) (*ExternalJobRef, error) {
 	if strings.TrimSpace(request.VideoPath) == "" {
 		return nil, errors.New("video_path is required")
 	}
 	if strings.TrimSpace(request.DetectJobID) == "" && len(request.Scenes) == 0 {
 		return nil, errors.New("detect_job_id or scenes is required")
 	}
-	var result ExternalJobRef
-	if err := c.doJSON(ctx, http.MethodPost, c.structureBase.Load(), "/api/v2/video/structure/jobs", request, &result); err != nil {
-		return nil, err
-	}
-	if err := c.validateJobRef(c.structureBase.Load(), &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return c.submitJob(ctx, c.structureBases.Load(), detectBase, "/api/v2/video/structure/jobs", request)
 }
 
-func (c *VideoAnalysisClient) GetStructureJob(ctx context.Context, jobID string) (*ExternalJob, error) {
-	return c.getJob(ctx, c.structureBase.Load(), "/api/v2/video/structure/jobs/", jobID)
+func (c *VideoAnalysisClient) GetStructureJob(ctx context.Context, base, jobID string) (*ExternalJob, error) {
+	return c.getJob(ctx, c.structureBases.Load(), base, "/api/v2/video/structure/jobs/", jobID)
 }
 
 // DownloadStructureArtifact 下载 structure job 的 tar 产物（v2 Pull 交付）到 dstDir。
 // 下载后按 artifact.Files 校验每个文件存在且 size 一致（服务端未提供 sha256）。
-func (c *VideoAnalysisClient) DownloadStructureArtifact(ctx context.Context, jobID, dstDir string, artifact *VideoAnalysisArtifact) error {
+func (c *VideoAnalysisClient) DownloadStructureArtifact(ctx context.Context, base, jobID, dstDir string, artifact *VideoAnalysisArtifact) error {
 	if strings.TrimSpace(jobID) == "" {
 		return errors.New("job ID is required")
 	}
 	if artifact == nil || len(artifact.Files) == 0 {
 		return errors.New("artifact file list is empty")
 	}
-	requestURL := analysisRequestURL(c.structureBase.Load(), "/api/v2/video/structure/jobs/"+url.PathEscape(jobID)+"/artifact")
+	resolved, err := c.baseFor(c.structureBases.Load(), base)
+	if err != nil {
+		return err
+	}
+	requestURL := analysisRequestURL(resolved, "/api/v2/video/structure/jobs/"+url.PathEscape(jobID)+"/artifact")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
 	if err != nil {
 		return fmt.Errorf("create artifact download request: %w", err)
@@ -217,16 +223,20 @@ func (c *VideoAnalysisClient) DownloadStructureArtifact(ctx context.Context, job
 
 // ReleaseStructureJob 释放 structure job 的 staging 产物所有权（v2 Pull 交付）。
 // 幂等：job/产物已不存在（404）视为已释放。
-func (c *VideoAnalysisClient) ReleaseStructureJob(ctx context.Context, jobID string) error {
+func (c *VideoAnalysisClient) ReleaseStructureJob(ctx context.Context, base, jobID string) error {
 	if strings.TrimSpace(jobID) == "" {
 		return errors.New("job ID is required")
+	}
+	resolved, err := c.baseFor(c.structureBases.Load(), base)
+	if err != nil {
+		return err
 	}
 	// 响应结构同时作为接口契约说明；当前只关心请求成功，不读取字段。
 	var result struct {
 		JobID    string `json:"job_id"`
 		Released bool   `json:"released"`
 	}
-	if err := c.doJSON(ctx, http.MethodDelete, c.structureBase.Load(), "/api/v2/video/structure/jobs/"+url.PathEscape(jobID), nil, &result); err != nil {
+	if err := c.doJSON(ctx, http.MethodDelete, resolved, "/api/v2/video/structure/jobs/"+url.PathEscape(jobID), nil, &result); err != nil {
 		var apiErr *VideoAnalysisAPIError
 		if errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusNotFound {
 			return nil
@@ -236,58 +246,200 @@ func (c *VideoAnalysisClient) ReleaseStructureJob(ctx context.Context, jobID str
 	return nil
 }
 
-func (c *VideoAnalysisClient) SubmitDescribeJob(ctx context.Context, request DescribeJobRequest) (*ExternalJobRef, error) {
+// SubmitDescribeJob 提交场景描述 job。描述依赖 structure job 的服务端状态，
+// 所以必须发往与 structure job 相同的节点（base 传 task.StructureJobBase）。
+func (c *VideoAnalysisClient) SubmitDescribeJob(ctx context.Context, base string, request DescribeJobRequest) (*ExternalJobRef, error) {
 	if strings.TrimSpace(request.StructureJobID) == "" {
 		return nil, errors.New("structure_job_id is required")
 	}
+	resolved, err := c.baseFor(c.structureBases.Load(), base)
+	if err != nil {
+		return nil, err
+	}
 	var result ExternalJobRef
-	if err := c.doJSON(ctx, http.MethodPost, c.structureBase.Load(), "/api/v2/video/describe/jobs", request, &result); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, resolved, "/api/v2/video/describe/jobs", request, &result); err != nil {
 		return nil, err
 	}
-	if err := c.validateJobRef(c.structureBase.Load(), &result); err != nil {
+	if err := c.validateJobRef(resolved, &result); err != nil {
 		return nil, err
 	}
+	result.BaseURL = resolved.String()
 	return &result, nil
 }
 
-func (c *VideoAnalysisClient) GetDescribeJob(ctx context.Context, jobID string) (*ExternalJob, error) {
-	return c.getJob(ctx, c.structureBase.Load(), "/api/v2/video/describe/jobs/", jobID)
+func (c *VideoAnalysisClient) GetDescribeJob(ctx context.Context, base, jobID string) (*ExternalJob, error) {
+	return c.getJob(ctx, c.structureBases.Load(), base, "/api/v2/video/describe/jobs/", jobID)
 }
 
+// CheckSceneHealth / CheckStructureHealth 任一候选节点应答即视为可用；全失败时返回第一个错误。
 func (c *VideoAnalysisClient) CheckSceneHealth(ctx context.Context) (*VideoAnalysisHealth, error) {
-	var result VideoAnalysisHealth
-	if err := c.doJSON(ctx, http.MethodGet, c.sceneBase.Load(), "/api/health", nil, &result); err != nil {
-		return nil, err
-	}
-	if result.Status == "" || result.Service == "" {
-		return nil, errors.New("scene health response is missing required fields")
-	}
-	return &result, nil
+	return c.checkHealth(ctx, c.sceneBases.Load())
 }
 
 func (c *VideoAnalysisClient) CheckStructureHealth(ctx context.Context) (*VideoAnalysisHealth, error) {
-	var result VideoAnalysisHealth
-	if err := c.doJSON(ctx, http.MethodGet, c.structureBase.Load(), "/api/health", nil, &result); err != nil {
-		return nil, err
-	}
-	if result.Status == "" || result.Service == "" {
-		return nil, errors.New("structure health response is missing required fields")
-	}
-	return &result, nil
+	return c.checkHealth(ctx, c.structureBases.Load())
 }
 
-func (c *VideoAnalysisClient) getJob(ctx context.Context, base *url.URL, endpointPrefix, jobID string) (*ExternalJob, error) {
+func (c *VideoAnalysisClient) checkHealth(ctx context.Context, bases *[]*url.URL) (*VideoAnalysisHealth, error) {
+	var firstErr error
+	for _, base := range stringsOrEmpty(bases) {
+		var result VideoAnalysisHealth
+		if err := c.doJSON(ctx, http.MethodGet, base, "/api/health", nil, &result); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if result.Status == "" || result.Service == "" {
+			if firstErr == nil {
+				firstErr = errors.New("health response is missing required fields")
+			}
+			continue
+		}
+		return &result, nil
+	}
+	if firstErr == nil {
+		firstErr = errors.New("no base URL configured")
+	}
+	return nil, firstErr
+}
+
+// submitJob 按候选地址顺序依次尝试，第一个接受请求的节点生效。
+// preferredBase 非空时优先选同一主机的节点（见 tryOrder）。
+// shortcut: 请求已执行但响应丢失时会多创建一个外部 job；服务端 TTL 会清理，故不补偿。
+func (c *VideoAnalysisClient) submitJob(ctx context.Context, bases *[]*url.URL, preferredBase, endpoint string, request any) (*ExternalJobRef, error) {
+	var lastErr error
+	for _, base := range tryOrder(c.next.Add(1)-1, bases, preferredBase) {
+		var result ExternalJobRef
+		if err := c.doJSON(ctx, http.MethodPost, base, endpoint, request, &result); err != nil {
+			lastErr = err
+			continue
+		}
+		if err := c.validateJobRef(base, &result); err != nil {
+			lastErr = err
+			continue
+		}
+		result.BaseURL = base.String()
+		return &result, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no base URL configured")
+	}
+	return nil, lastErr
+}
+
+func (c *VideoAnalysisClient) getJob(ctx context.Context, bases *[]*url.URL, base, endpointPrefix, jobID string) (*ExternalJob, error) {
 	if strings.TrimSpace(jobID) == "" {
 		return nil, errors.New("job ID is required")
 	}
+	resolved, err := c.baseFor(bases, base)
+	if err != nil {
+		return nil, err
+	}
 	var result ExternalJob
-	if err := c.doJSON(ctx, http.MethodGet, base, endpointPrefix+url.PathEscape(jobID), nil, &result); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, resolved, endpointPrefix+url.PathEscape(jobID), nil, &result); err != nil {
 		return nil, err
 	}
 	if result.JobID == "" || !isExternalJobStatus(result.Status) {
 		return nil, errors.New("video analysis API returned an invalid job")
 	}
 	return &result, nil
+}
+
+// baseFor 解析任务记录的节点地址；为空（历史任务或单节点配置）时回退到第一个候选。
+func (c *VideoAnalysisClient) baseFor(bases *[]*url.URL, raw string) (*url.URL, error) {
+	if trimmed := strings.TrimSpace(raw); trimmed != "" {
+		return normalizeAnalysisBaseURL(trimmed)
+	}
+	list := stringsOrEmpty(bases)
+	if len(list) == 0 {
+		return nil, errors.New("no base URL configured")
+	}
+	return list[0], nil
+}
+
+// tryOrder 返回候选地址的尝试顺序。
+// preferredBase 非空时，同主机的候选排在最前，因为 structure 要靠 detect 所在节点
+// 复用 detect_job_id；没有同主机候选时退回轮转顺序。
+func tryOrder(n uint64, bases *[]*url.URL, preferredBase string) []*url.URL {
+	list := stringsOrEmpty(bases)
+	if len(list) == 0 {
+		return nil
+	}
+	if host := preferredHost(preferredBase); host != "" {
+		ordered := make([]*url.URL, 0, len(list))
+		for _, base := range list {
+			if strings.EqualFold(base.Hostname(), host) {
+				ordered = append(ordered, base)
+			}
+		}
+		if len(ordered) > 0 {
+			for _, base := range list {
+				if !strings.EqualFold(base.Hostname(), host) {
+					ordered = append(ordered, base)
+				}
+			}
+			return ordered
+		}
+	}
+	start := int(n % uint64(len(list)))
+	ordered := make([]*url.URL, 0, len(list))
+	ordered = append(ordered, list[start:]...)
+	return append(ordered, list[:start]...)
+}
+
+// preferredHost 取地址里的主机名；空值或无法解析时返回空字符串（不限制）。
+func preferredHost(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
+}
+
+func stringsOrEmpty(bases *[]*url.URL) []*url.URL {
+	if bases == nil {
+		return nil
+	}
+	return *bases
+}
+
+// normalizeAnalysisBaseURLs 标准化候选地址列表，丢弃空项并去重。
+func normalizeAnalysisBaseURLs(raw []string) ([]*url.URL, error) {
+	out := make([]*url.URL, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		base, err := normalizeAnalysisBaseURL(item)
+		if err != nil {
+			return nil, err
+		}
+		if seen[base.String()] {
+			continue
+		}
+		seen[base.String()] = true
+		out = append(out, base)
+	}
+	return out, nil
+}
+
+func baseURLStrings(bases *[]*url.URL) []string {
+	list := stringsOrEmpty(bases)
+	out := make([]string, 0, len(list))
+	for _, base := range list {
+		out = append(out, base.String())
+	}
+	return out
+}
+
+// primaryBaseURL 返回候选中的第一个地址（无候选时为空字符串），用于展示。
+func primaryBaseURL(bases []*url.URL) string {
+	if len(bases) == 0 {
+		return ""
+	}
+	return bases[0].String()
 }
 
 type analysisEnvelope struct {

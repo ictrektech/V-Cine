@@ -156,3 +156,21 @@ func TestMigrateLegacyModelHubURL(t *testing.T) {
 		})
 	}
 }
+
+// TestVideoAnalysisCandidates 验证候选地址列表：主地址在前、去空白、去重、去尾斜杠。
+func TestVideoAnalysisCandidates(t *testing.T) {
+	cfg := &Config{VideoAnalysis: VideoAnalysisConfig{
+		SceneBaseURL:        "http://scene-a:8910/",
+		SceneBaseURLs:       []string{" http://scene-b:8910/ ", "", "http://scene-a:8910"},
+		StructureBaseURL:    "",
+		StructureBaseURLs:   []string{"http://structure-b:8911"},
+		MaxConcurrent:       0,
+		PollIntervalSeconds: 0,
+	}}
+	if got := cfg.VideoAnalysis.SceneURLList(); len(got) != 2 || got[0] != "http://scene-a:8910" || got[1] != "http://scene-b:8910" {
+		t.Fatalf("scene candidates = %v", got)
+	}
+	if got := cfg.VideoAnalysis.StructureURLList(); len(got) != 1 || got[0] != "http://structure-b:8911" {
+		t.Fatalf("structure candidates = %v", got)
+	}
+}

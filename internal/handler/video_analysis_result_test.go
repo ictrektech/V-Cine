@@ -46,25 +46,25 @@ type fakeHandlerVideoAnalysisClient struct{}
 func (f *fakeHandlerVideoAnalysisClient) SubmitDetectJob(context.Context, service.DetectJobRequest) (*service.ExternalJobRef, error) {
 	return nil, nil
 }
-func (f *fakeHandlerVideoAnalysisClient) GetDetectJob(context.Context, string) (*service.ExternalJob, error) {
+func (f *fakeHandlerVideoAnalysisClient) GetDetectJob(context.Context, string, string) (*service.ExternalJob, error) {
 	return nil, nil
 }
-func (f *fakeHandlerVideoAnalysisClient) SubmitStructureJob(context.Context, service.StructureJobRequest) (*service.ExternalJobRef, error) {
+func (f *fakeHandlerVideoAnalysisClient) SubmitStructureJob(context.Context, string, service.StructureJobRequest) (*service.ExternalJobRef, error) {
 	return nil, nil
 }
-func (f *fakeHandlerVideoAnalysisClient) GetStructureJob(context.Context, string) (*service.ExternalJob, error) {
+func (f *fakeHandlerVideoAnalysisClient) GetStructureJob(context.Context, string, string) (*service.ExternalJob, error) {
 	return nil, nil
 }
-func (f *fakeHandlerVideoAnalysisClient) SubmitDescribeJob(context.Context, service.DescribeJobRequest) (*service.ExternalJobRef, error) {
+func (f *fakeHandlerVideoAnalysisClient) SubmitDescribeJob(context.Context, string, service.DescribeJobRequest) (*service.ExternalJobRef, error) {
 	return nil, nil
 }
-func (f *fakeHandlerVideoAnalysisClient) GetDescribeJob(context.Context, string) (*service.ExternalJob, error) {
+func (f *fakeHandlerVideoAnalysisClient) GetDescribeJob(context.Context, string, string) (*service.ExternalJob, error) {
 	return nil, nil
 }
-func (f *fakeHandlerVideoAnalysisClient) DownloadStructureArtifact(context.Context, string, string, *service.VideoAnalysisArtifact) error {
+func (f *fakeHandlerVideoAnalysisClient) DownloadStructureArtifact(context.Context, string, string, string, *service.VideoAnalysisArtifact) error {
 	return nil
 }
-func (f *fakeHandlerVideoAnalysisClient) ReleaseStructureJob(context.Context, string) error {
+func (f *fakeHandlerVideoAnalysisClient) ReleaseStructureJob(context.Context, string, string) error {
 	return nil
 }
 

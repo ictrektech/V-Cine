@@ -1003,6 +1003,7 @@ func main() {
 		admin.GET("/video-analysis/health", handlers.VideoAnalysis.GetHealth)
 		admin.GET("/video-analysis/settings", handlers.VideoAnalysis.GetSettings)
 		admin.PUT("/video-analysis/settings", handlers.VideoAnalysis.UpdateSettings)
+		admin.GET("/video-analysis/available-nodes", handlers.VideoAnalysis.AvailableNodes)
 		// 远程算力（V-Scheduler /tasks）：配置、连通性测试
 		admin.GET("/video-analysis/compute-scheduler", handlers.VideoAnalysis.GetComputeSchedulerSettings)
 		admin.PUT("/video-analysis/compute-scheduler", handlers.VideoAnalysis.UpdateComputeSchedulerSettings)

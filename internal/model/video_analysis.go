@@ -59,10 +59,15 @@ type VideoAnalysisTask struct {
 	DetectJobID    string `json:"detect_job_id" gorm:"type:text"`
 	StructureJobID string `json:"structure_job_id" gorm:"type:text"`
 	DescribeJobID  string `json:"describe_job_id" gorm:"type:text"`
-	VideoHash      string `json:"video_hash" gorm:"index;type:text"`
-	ResultJSON     string `json:"-" gorm:"type:text"`
-	ErrorCode      string `json:"error_code" gorm:"type:text"`
-	ErrorMessage   string `json:"error_message" gorm:"type:text"`
+	// DetectJobBase / StructureJobBase 记录提交该 job 的节点地址。
+	// 多节点时轮询与产物拉取必须回到同一节点；为空表示历史任务，回退到第一个节点。
+	// 对外只读：界面用它展示「哪个节点在处理」。
+	DetectJobBase    string `json:"detect_job_base" gorm:"type:text"`
+	StructureJobBase string `json:"structure_job_base" gorm:"type:text"`
+	VideoHash        string `json:"video_hash" gorm:"index;type:text"`
+	ResultJSON       string `json:"-" gorm:"type:text"`
+	ErrorCode        string `json:"error_code" gorm:"type:text"`
+	ErrorMessage     string `json:"error_message" gorm:"type:text"`
 	// MissingModel describe 阶段因 V-Scheduler 模型仓库缺少模型而失败时记录缺失的模型名
 	// （如 model-hub/minicpm-v4.6:latest），供前端展示下载入口。
 	MissingModel string `json:"missing_model" gorm:"type:text"`

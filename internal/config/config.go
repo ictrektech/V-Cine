@@ -158,17 +158,21 @@ type CacheConfig struct {
 
 // VideoAnalysisConfig 场景检测和视频结构化服务配置。
 type VideoAnalysisConfig struct {
-	Enabled             bool   `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
-	SceneBaseURL        string `mapstructure:"scene_base_url" yaml:"scene_base_url" json:"scene_base_url"`
-	StructureBaseURL    string `mapstructure:"structure_base_url" yaml:"structure_base_url" json:"structure_base_url"`
-	MediaBaseURL        string `mapstructure:"media_base_url" yaml:"media_base_url" json:"media_base_url"`
-	SourceToken         string `mapstructure:"source_token" yaml:"source_token" json:"source_token" enc:"true"`
-	RemoteVideoEnabled  bool   `mapstructure:"remote_video_enabled" yaml:"remote_video_enabled" json:"remote_video_enabled"`
-	AssetDir            string `mapstructure:"asset_dir" yaml:"asset_dir" json:"asset_dir"`
-	MaxConcurrent       int    `mapstructure:"max_concurrent" yaml:"max_concurrent" json:"max_concurrent"`
-	PollIntervalSeconds int    `mapstructure:"poll_interval_seconds" yaml:"poll_interval_seconds" json:"poll_interval_seconds"`
-	JobTimeoutMinutes   int    `mapstructure:"job_timeout_minutes" yaml:"job_timeout_minutes" json:"job_timeout_minutes"`
-	DescribeEnabled     bool   `mapstructure:"describe_enabled" yaml:"describe_enabled" json:"describe_enabled"`
+	Enabled          bool   `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
+	SceneBaseURL     string `mapstructure:"scene_base_url" yaml:"scene_base_url" json:"scene_base_url"`
+	StructureBaseURL string `mapstructure:"structure_base_url" yaml:"structure_base_url" json:"structure_base_url"`
+	// SceneBaseURLs / StructureBaseURLs 是额外节点。提交时按轮转分摊，失败自动换下一个；
+	// 上面两个单值地址仍是第一个节点，保持单节点配置不变。
+	SceneBaseURLs       []string `mapstructure:"scene_base_urls" yaml:"scene_base_urls,omitempty" json:"scene_base_urls,omitempty"`
+	StructureBaseURLs   []string `mapstructure:"structure_base_urls" yaml:"structure_base_urls,omitempty" json:"structure_base_urls,omitempty"`
+	MediaBaseURL        string   `mapstructure:"media_base_url" yaml:"media_base_url" json:"media_base_url"`
+	SourceToken         string   `mapstructure:"source_token" yaml:"source_token" json:"source_token" enc:"true"`
+	RemoteVideoEnabled  bool     `mapstructure:"remote_video_enabled" yaml:"remote_video_enabled" json:"remote_video_enabled"`
+	AssetDir            string   `mapstructure:"asset_dir" yaml:"asset_dir" json:"asset_dir"`
+	MaxConcurrent       int      `mapstructure:"max_concurrent" yaml:"max_concurrent" json:"max_concurrent"`
+	PollIntervalSeconds int      `mapstructure:"poll_interval_seconds" yaml:"poll_interval_seconds" json:"poll_interval_seconds"`
+	JobTimeoutMinutes   int      `mapstructure:"job_timeout_minutes" yaml:"job_timeout_minutes" json:"job_timeout_minutes"`
+	DescribeEnabled     bool     `mapstructure:"describe_enabled" yaml:"describe_enabled" json:"describe_enabled"`
 	// DescribeConcurrency 本地场景描述（自定义 scene_describe_ai）的并发上限，默认 3。
 	DescribeConcurrency int `mapstructure:"describe_concurrency" yaml:"describe_concurrency" json:"describe_concurrency"`
 	// DescribeSceneTimeoutSeconds 单场景描述超时（秒），默认 90。
@@ -176,6 +180,40 @@ type VideoAnalysisConfig struct {
 	// ModelHubAPIURL V-Scheduler 模型仓库地址，用于触发缺失模型下载（如 scene 描述模型）。
 	// 名称沿用 model_hub_*（配置键保持兼容），实际由 V-Scheduler 的模型管理模块提供。
 	ModelHubAPIURL string `mapstructure:"model_hub_api_url" yaml:"model_hub_api_url" json:"model_hub_api_url"`
+}
+
+// SceneURLList 返回场景检测的全部候选地址：主地址在前，附加节点随后。
+func (c VideoAnalysisConfig) SceneURLList() []string {
+	return candidateURLList(c.SceneBaseURL, c.SceneBaseURLs)
+}
+
+// StructureURLList 返回结构化的全部候选地址：主地址在前，附加节点随后。
+func (c VideoAnalysisConfig) StructureURLList() []string {
+	return candidateURLList(c.StructureBaseURL, c.StructureBaseURLs)
+}
+
+// candidateURLList 合并主地址与附加节点，去空白、去重。
+func candidateURLList(primary string, extra []string) []string {
+	all := make([]string, 0, len(extra)+1)
+	if trimmed := strings.TrimSpace(primary); trimmed != "" {
+		all = append(all, trimmed)
+	}
+	for _, candidate := range extra {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			all = append(all, trimmed)
+		}
+	}
+	seen := make(map[string]bool, len(all))
+	out := make([]string, 0, len(all))
+	for _, candidate := range all {
+		candidate = strings.TrimRight(candidate, "/")
+		if seen[candidate] {
+			continue
+		}
+		seen[candidate] = true
+		out = append(out, candidate)
+	}
+	return out
 }
 
 // ComputeSchedulerConfig V-Scheduler 接入配置。

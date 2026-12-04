@@ -47,7 +47,7 @@ func (f *fakeVideoAnalysisClient) SubmitDetectJob(_ context.Context, request Det
 	return &ExternalJobRef{JobID: "detect-1", Status: "queued", PollURL: "/api/v2/scenes/detect/jobs/detect-1"}, nil
 }
 
-func (f *fakeVideoAnalysisClient) GetDetectJob(_ context.Context, jobID string) (*ExternalJob, error) {
+func (f *fakeVideoAnalysisClient) GetDetectJob(_ context.Context, _ string, jobID string) (*ExternalJob, error) {
 	if f.failedJobIDs[jobID] {
 		return &ExternalJob{JobID: jobID, Status: "failed", Error: &ExternalJobError{Code: "DETECT_FAILED"}}, nil
 	}
@@ -59,7 +59,7 @@ func (f *fakeVideoAnalysisClient) GetDetectJob(_ context.Context, jobID string) 
 	return &ExternalJob{JobID: "detect-1", Status: "succeeded", Result: result}, nil
 }
 
-func (f *fakeVideoAnalysisClient) SubmitStructureJob(_ context.Context, request StructureJobRequest) (*ExternalJobRef, error) {
+func (f *fakeVideoAnalysisClient) SubmitStructureJob(_ context.Context, _ string, request StructureJobRequest) (*ExternalJobRef, error) {
 	f.structureSubmits = append(f.structureSubmits, request)
 	if f.structureError != nil && request.DetectJobID != "" {
 		return nil, f.structureError
@@ -67,7 +67,7 @@ func (f *fakeVideoAnalysisClient) SubmitStructureJob(_ context.Context, request 
 	return &ExternalJobRef{JobID: "structure-1", Status: "queued", PollURL: "/api/v2/video/structure/jobs/structure-1"}, nil
 }
 
-func (f *fakeVideoAnalysisClient) GetStructureJob(_ context.Context, jobID string) (*ExternalJob, error) {
+func (f *fakeVideoAnalysisClient) GetStructureJob(_ context.Context, _ string, jobID string) (*ExternalJob, error) {
 	if f.failedJobIDs[jobID] {
 		return &ExternalJob{JobID: jobID, Status: "failed", Error: &ExternalJobError{Code: "STRUCTURE_FAILED"}}, nil
 	}
@@ -78,7 +78,7 @@ func (f *fakeVideoAnalysisClient) GetStructureJob(_ context.Context, jobID strin
 	return &ExternalJob{JobID: "structure-1", Status: "succeeded", Result: result, Artifact: f.artifact}, nil
 }
 
-func (f *fakeVideoAnalysisClient) DownloadStructureArtifact(_ context.Context, _ string, dstDir string, _ *VideoAnalysisArtifact) error {
+func (f *fakeVideoAnalysisClient) DownloadStructureArtifact(_ context.Context, _, _ string, dstDir string, _ *VideoAnalysisArtifact) error {
 	f.downloadCalls++
 	if f.downloadErr != nil {
 		return f.downloadErr
@@ -95,12 +95,12 @@ func (f *fakeVideoAnalysisClient) DownloadStructureArtifact(_ context.Context, _
 	return nil
 }
 
-func (f *fakeVideoAnalysisClient) ReleaseStructureJob(context.Context, string) error {
+func (f *fakeVideoAnalysisClient) ReleaseStructureJob(context.Context, string, string) error {
 	f.releaseCalls++
 	return f.releaseErr
 }
 
-func (f *fakeVideoAnalysisClient) SubmitDescribeJob(_ context.Context, request DescribeJobRequest) (*ExternalJobRef, error) {
+func (f *fakeVideoAnalysisClient) SubmitDescribeJob(_ context.Context, _ string, request DescribeJobRequest) (*ExternalJobRef, error) {
 	f.describeSubmits = append(f.describeSubmits, request)
 	if f.describeError != nil {
 		return nil, f.describeError
@@ -108,7 +108,7 @@ func (f *fakeVideoAnalysisClient) SubmitDescribeJob(_ context.Context, request D
 	return &ExternalJobRef{JobID: "describe-1", Status: "queued", PollURL: "/api/v2/video/describe/jobs/describe-1"}, nil
 }
 
-func (f *fakeVideoAnalysisClient) GetDescribeJob(_ context.Context, jobID string) (*ExternalJob, error) {
+func (f *fakeVideoAnalysisClient) GetDescribeJob(_ context.Context, _ string, jobID string) (*ExternalJob, error) {
 	if f.failedJobIDs[jobID] {
 		return &ExternalJob{JobID: jobID, Status: "failed", Error: &ExternalJobError{Code: "DESCRIBE_ERROR"}}, nil
 	}

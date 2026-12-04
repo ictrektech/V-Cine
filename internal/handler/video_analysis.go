@@ -310,23 +310,27 @@ func (h *VideoAnalysisHandler) PullModelHubModel(c *gin.Context) {
 
 // videoAnalysisSettingsView 是前端读取的视频分析配置视图。
 type videoAnalysisSettingsView struct {
-	Enabled            bool   `json:"enabled"`
-	SceneBaseURL       string `json:"scene_base_url"`
-	StructureBaseURL   string `json:"structure_base_url"`
-	RemoteVideoEnabled bool   `json:"remote_video_enabled"`
-	AssetDir           string `json:"asset_dir"`
-	DescribeEnabled    bool   `json:"describe_enabled"`
+	Enabled            bool     `json:"enabled"`
+	SceneBaseURL       string   `json:"scene_base_url"`
+	StructureBaseURL   string   `json:"structure_base_url"`
+	SceneBaseURLs      []string `json:"scene_base_urls"`
+	StructureBaseURLs  []string `json:"structure_base_urls"`
+	RemoteVideoEnabled bool     `json:"remote_video_enabled"`
+	AssetDir           string   `json:"asset_dir"`
+	DescribeEnabled    bool     `json:"describe_enabled"`
 }
 
 // updateVideoAnalysisSettingsRequest 是前端可更新的视频分析配置子集。
 // asset_dir 属于数据目录，只读展示，不通过该接口修改；source_token 仅通过配置文件设置。
 // media_base_url 无需用户配置：默认使用 compose 服务名，特殊拓扑用环境变量覆盖。
 type updateVideoAnalysisSettingsRequest struct {
-	Enabled            bool   `json:"enabled"`
-	SceneBaseURL       string `json:"scene_base_url"`
-	StructureBaseURL   string `json:"structure_base_url"`
-	RemoteVideoEnabled bool   `json:"remote_video_enabled"`
-	DescribeEnabled    bool   `json:"describe_enabled"`
+	Enabled            bool     `json:"enabled"`
+	SceneBaseURL       string   `json:"scene_base_url"`
+	StructureBaseURL   string   `json:"structure_base_url"`
+	SceneBaseURLs      []string `json:"scene_base_urls"`
+	StructureBaseURLs  []string `json:"structure_base_urls"`
+	RemoteVideoEnabled bool     `json:"remote_video_enabled"`
+	DescribeEnabled    bool     `json:"describe_enabled"`
 }
 
 // GetSettings 返回视频分析可配置项（不要求服务可用，供设置页编辑）。
@@ -336,6 +340,8 @@ func (h *VideoAnalysisHandler) GetSettings(c *gin.Context) {
 		Enabled:            cfg.Enabled,
 		SceneBaseURL:       cfg.SceneBaseURL,
 		StructureBaseURL:   cfg.StructureBaseURL,
+		SceneBaseURLs:      cfg.SceneBaseURLs,
+		StructureBaseURLs:  cfg.StructureBaseURLs,
 		RemoteVideoEnabled: cfg.RemoteVideoEnabled,
 		AssetDir:           cfg.AssetDir,
 		DescribeEnabled:    cfg.DescribeEnabled,
@@ -356,6 +362,14 @@ func (h *VideoAnalysisHandler) UpdateSettings(c *gin.Context) {
 	updated.Enabled = req.Enabled
 	updated.SceneBaseURL = strings.TrimSpace(req.SceneBaseURL)
 	updated.StructureBaseURL = strings.TrimSpace(req.StructureBaseURL)
+	// 缺省（null）表示未选择过额外节点：保留现有值，避免旧前端或未携带字段时静默清空。
+	// 空白与重复项由 config.SceneURLList / StructureURLList 在读取时统一清理。
+	if req.SceneBaseURLs != nil {
+		updated.SceneBaseURLs = req.SceneBaseURLs
+	}
+	if req.StructureBaseURLs != nil {
+		updated.StructureBaseURLs = req.StructureBaseURLs
+	}
 	updated.RemoteVideoEnabled = req.RemoteVideoEnabled
 	updated.DescribeEnabled = req.DescribeEnabled
 
@@ -372,7 +386,7 @@ func (h *VideoAnalysisHandler) UpdateSettings(c *gin.Context) {
 	// 服务运行时地址会热更新，保存前先校验格式，避免配置已落盘但热更新失败；
 	// 启用时即使服务尚未启动也要校验，避免保存后重启才发现地址非法。
 	if updated.Enabled || h.service != nil {
-		if _, err := service.NewVideoAnalysisClient(updated.SceneBaseURL, updated.StructureBaseURL, nil); err != nil {
+		if _, err := service.NewVideoAnalysisClient(updated.SceneURLList(), updated.StructureURLList(), nil); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "服务地址格式无效: " + err.Error()})
 			return
 		}
@@ -392,7 +406,7 @@ func (h *VideoAnalysisHandler) UpdateSettings(c *gin.Context) {
 	}
 	// scene_base_url / structure_base_url 支持热更新，保存后立即生效
 	if h.service != nil {
-		if err := h.service.SetBaseURLs(updated.SceneBaseURL, updated.StructureBaseURL); err != nil {
+		if err := h.service.SetBaseURLs(updated.SceneURLList(), updated.StructureURLList()); err != nil {
 			respondErr(c, http.StatusInternalServerError, "热更新服务地址失败", err)
 			return
 		}
@@ -761,6 +775,69 @@ func (h *VideoAnalysisHandler) UpdateComputeSchedulerSettings(c *gin.Context) {
 		}
 	}
 	c.Status(http.StatusOK)
+}
+
+// 节点探测超时：单节点 3 秒，全部节点合计 8 秒。
+const (
+	availableNodesProbePerNode = 3 * time.Second
+	availableNodesProbeTimeout = 8 * time.Second
+)
+
+// AvailableNodes 列出 V-Scheduler 节点，并探测哪些节点上跑着场景检测与结构化服务。
+//
+// 判定依据是节点上 video-structure 的 /api/health，不是 V-Scheduler 的安装记录：
+// /managed-nodes 不包含「哪台机器装了什么应用」。
+func (h *VideoAnalysisHandler) AvailableNodes(c *gin.Context) {
+	if h.computeScheduler == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "远程算力未配置：先在节点管理里填写 V-Scheduler 地址与 token"})
+		return
+	}
+	cfg := h.computeScheduler.Config()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(maxInt(cfg.TimeoutSeconds, 5))*time.Second)
+	defer cancel()
+
+	nodes, err := h.computeScheduler.ManagedNodes(ctx)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": computeErrorMessage(err)})
+		return
+	}
+
+	probeCtx, probeCancel := context.WithTimeout(c.Request.Context(), availableNodesProbeTimeout)
+	defer probeCancel()
+	candidates := service.ProbeVideoAnalysisNodes(
+		probeCtx, nodes, service.DefaultSceneHostPort, service.DefaultStructureHostPort, availableNodesProbePerNode,
+	)
+
+	va := h.cfg.VideoAnalysisSnapshot()
+	scenePrimary := strings.TrimRight(strings.TrimSpace(va.SceneBaseURL), "/")
+	structurePrimary := strings.TrimRight(strings.TrimSpace(va.StructureBaseURL), "/")
+	sceneExtras := make(map[string]bool, len(va.SceneBaseURLs))
+	for _, u := range va.SceneBaseURLs {
+		sceneExtras[strings.TrimRight(strings.TrimSpace(u), "/")] = true
+	}
+	structureExtras := make(map[string]bool, len(va.StructureBaseURLs))
+	for _, u := range va.StructureBaseURLs {
+		structureExtras[strings.TrimRight(strings.TrimSpace(u), "/")] = true
+	}
+
+	items := make([]gin.H, 0, len(candidates))
+	for _, candidate := range candidates {
+		items = append(items, gin.H{
+			"node_id": candidate.NodeID, "name": candidate.Name, "address": candidate.Address,
+			"status": candidate.Status, "profile": candidate.Profile,
+			"scene_url": candidate.SceneURL, "scene_ok": candidate.SceneOK,
+			"scene_error": candidate.SceneError, "scene_selected": sceneExtras[candidate.SceneURL],
+			"scene_primary": candidate.SceneURL == scenePrimary && scenePrimary != "",
+			"structure_url": candidate.StructureURL, "structure_ok": candidate.StructureOK,
+			"structure_error": candidate.StructureErr, "structure_selected": structureExtras[candidate.StructureURL],
+			"structure_primary": candidate.StructureURL == structurePrimary && structurePrimary != "",
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"items":             items,
+		"scene_primary":     scenePrimary,
+		"structure_primary": structurePrimary,
+	}})
 }
 
 // ComputeNodes 节点管理面板：节点清单、部署、授权与镜像。
