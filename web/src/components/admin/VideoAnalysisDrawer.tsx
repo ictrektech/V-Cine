@@ -25,8 +25,10 @@ interface VideoAnalysisDrawerProps {
   targetNonce?: number
 }
 
-// 顺序轮转是下拉框里的选项，不是真实地址，用固定值区分。
+// 顺序轮转与本地节点是下拉框里的选项，不是真实地址：用固定值区分，
+// 否则本地地址与某个节点地址相同时两个选项值重复，会被同时选中。
 const rotateValue = '__rotate__'
+const localValue = '__local__'
 
 // embeddingModeLabel 后端类型 → 显示名
 const embeddingModeLabel = (mode: string): string => {
@@ -167,7 +169,9 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
       .filter((node) => (isScene ? node.scene_ok : node.structure_ok))
       .map((node) => (isScene ? node.scene_url : node.structure_url))
 
-    let base = value
+    // 本地地址还没记录时不能选「本地节点」，否则主地址会被写空。
+    if (value === localValue && !localURL) return
+    let base = value === localValue ? localURL : value
     let nextExtras: string[] = []
     if (value === rotateValue) {
       base = localURL || available[0] || ''
@@ -259,14 +263,18 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                       const rotating = extras.length > 0
                       const dirty = isScene ? sceneDirty : structureDirty
                       const ok = isScene ? sceneOk : structureOk
-                      const nodeOptions = nodes.map((node) => ({
-                        value: isScene ? node.scene_url : node.structure_url,
-                        label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
-                        available: isScene ? node.scene_ok : node.structure_ok,
-                      }))
-                      // 已保存但不在发现列表里的地址（本地节点、或节点已下线）也要能回选。
+                      const nodeOptions = nodes
+                        .map((node) => ({
+                          value: isScene ? node.scene_url : node.structure_url,
+                          label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
+                          available: isScene ? node.scene_ok : node.structure_ok,
+                        }))
+                        // 与本地地址完全相同的节点只保留「本地节点」一项，避免同一个地址出现两次。
+                        .filter((option) => option.value !== localURL)
+                      // 已保存但不在发现列表里的地址（节点已下线）也要能回选。
                       const known = new Set([localURL, ...nodeOptions.map((option) => option.value)])
                       const preserved = current && !known.has(current) ? [current] : []
+                      const selected = rotating ? rotateValue : current && current === localURL ? localValue : current || undefined
                       return (
                         <div key={role}>
                           <div className="mb-1 flex items-center gap-2">
@@ -277,12 +285,12 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                               <ServiceBadge ok={ok} okText={t('va.installed')} failText={t('va.notInstalled')} />
                             )}
                           </div>
-                          <Select value={rotating ? rotateValue : current || undefined} onValueChange={(value) => selectNode(role, value)} disabled={gated}>
+                          <Select value={selected} onValueChange={(value) => selectNode(role, value)} disabled={gated}>
                             <SelectTrigger><SelectValue placeholder={t('va.selectNode')} /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value={rotateValue}>{t('va.rotate')}</SelectItem>
                               {localURL && (
-                                <SelectItem value={localURL}>
+                                <SelectItem value={localValue}>
                                   {t('va.localNode')}
                                   <span className="ml-2 font-mono text-[11px] text-muted-foreground">{localURL.replace(/^https?:\/\//, '')}</span>
                                 </SelectItem>
