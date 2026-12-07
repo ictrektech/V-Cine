@@ -783,6 +783,7 @@ const zhTW: Record<string, string> = {
   'va.rotate': '順序輪轉',
   'va.savedValue': '已儲存',
   'va.rotateOrder': '輪轉順序：{list}',
+  'va.localNodeUnset': '未填寫',
   'va.localNode': '本地節點',
   'va.installed': '已安裝',
   'va.notInstalled': '未偵測到',

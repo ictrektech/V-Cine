@@ -119,6 +119,13 @@ export interface VideoAnalysisSettings {
   describe_enabled: boolean
 }
 
+/** /available-nodes 的返回：节点探测结果 + 媒体源可达性提示。 */
+export interface VideoAnalysisAvailableNodes {
+  items: VideoAnalysisCandidateNode[]
+  /** 远端节点访问不到媒体源时的人类可读说明，空表示没问题 */
+  media_problem?: string
+}
+
 /** V-Scheduler 节点上的视频分析服务探测结果。 */
 export interface VideoAnalysisCandidateNode {
   node_id: string

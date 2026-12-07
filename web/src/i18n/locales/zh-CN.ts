@@ -783,6 +783,7 @@ const zhCN: Record<string, string> = {
   'va.rotate': '顺序轮转',
   'va.savedValue': '已保存',
   'va.rotateOrder': '轮转顺序：{list}',
+  'va.localNodeUnset': '未填写',
   'va.localNode': '本地节点',
   'va.installed': '已安装',
   'va.notInstalled': '未检测到',

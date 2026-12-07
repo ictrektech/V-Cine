@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Separator } from '@/components/ui/separator'
 import { Drawer, DrawerContent } from '@/components/ui/drawer'
+import { Input } from '@/components/ui/input'
 import { useTranslation } from '@/i18n'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
@@ -68,6 +69,10 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
   const [nodes, setNodes] = useState<VideoAnalysisCandidateNode[]>([])
   const [nodesLoading, setNodesLoading] = useState(false)
   const [nodesError, setNodesError] = useState('')
+  // 远端节点访问不到媒体源时的提示（例如媒体源还是 Docker 网桥地址）。
+  const [mediaProblem, setMediaProblem] = useState('')
+  // 本地节点地址不在 V-Scheduler 清单里，只有用户主动选「本地节点」时才展开地址输入框。
+  const [localEditing, setLocalEditing] = useState<{ scene?: boolean; structure?: boolean }>({})
 
   const load = useCallback(async () => {
     setError('')
@@ -112,8 +117,10 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
     try {
       const res = await videoAnalysisApi.availableNodes()
       setNodes(res.data.data.items || [])
+      setMediaProblem(res.data.data.media_problem || '')
     } catch (e) {
       setNodes([])
+      setMediaProblem('')
       setNodesError(extractErrMsg(e) || t('va.nodeDiscoverFailed'))
     } finally {
       setNodesLoading(false)
@@ -169,8 +176,6 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
       .filter((node) => (isScene ? node.scene_ok : node.structure_ok))
       .map((node) => (isScene ? node.scene_url : node.structure_url))
 
-    // 本地地址还没记录时不能选「本地节点」，否则主地址会被写空。
-    if (value === localValue && !localURL) return
     let base = value === localValue ? localURL : value
     let nextExtras: string[] = []
     if (value === rotateValue) {
@@ -178,6 +183,7 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
       // 保留已有但这次没探测到的附加节点，避免静默丢掉配置里的节点。
       nextExtras = [...new Set([...extras, ...available])].filter((url) => url !== base)
     }
+    setLocalEditing((prev) => ({ ...prev, [role]: value === localValue }))
 
     setSettings({
       ...settings,
@@ -185,6 +191,17 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
         ? { scene_base_url: base, scene_base_urls: nextExtras }
         : { structure_base_url: base, structure_base_urls: nextExtras }),
     })
+    setSaved(false)
+  }
+
+  // 本地节点地址由界面填写：同时写本地字段与主地址（本地节点生效时主地址就是它）。
+  const setLocalAddress = (role: 'scene' | 'structure', url: string) => {
+    if (!settings) return
+    setSettings(
+      role === 'scene'
+        ? { ...settings, scene_local_url: url, scene_base_url: url }
+        : { ...settings, structure_local_url: url, structure_base_url: url },
+    )
     setSaved(false)
   }
 
@@ -263,18 +280,20 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                       const rotating = extras.length > 0
                       const dirty = isScene ? sceneDirty : structureDirty
                       const ok = isScene ? sceneOk : structureOk
-                      const nodeOptions = nodes
-                        .map((node) => ({
-                          value: isScene ? node.scene_url : node.structure_url,
-                          label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
-                          available: isScene ? node.scene_ok : node.structure_ok,
-                        }))
-                        // 与本地地址完全相同的节点只保留「本地节点」一项，避免同一个地址出现两次。
-                        .filter((option) => option.value !== localURL)
+                      const nodeOptions = nodes.map((node) => ({
+                        value: isScene ? node.scene_url : node.structure_url,
+                        label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
+                        available: isScene ? node.scene_ok : node.structure_ok,
+                      }))
                       // 已保存但不在发现列表里的地址（节点已下线）也要能回选。
-                      const known = new Set([localURL, ...nodeOptions.map((option) => option.value)])
+                      const known = new Set([...nodeOptions.map((option) => option.value), localURL])
                       const preserved = current && !known.has(current) ? [current] : []
-                      const selected = rotating ? rotateValue : current && current === localURL ? localValue : current || undefined
+                      // 本地地址等于某个节点地址时，那个节点行才是当前选择；本地地址由用户主动选择后才进入编辑。
+                      const inferredLocal = !localURL || current === localURL
+                        ? (localURL ? !nodeOptions.some((option) => option.value === localURL) : current === '')
+                        : false
+                      const localActive = !rotating && (localEditing[role] ?? inferredLocal)
+                      const selected = rotating ? rotateValue : localActive ? localValue : current || undefined
                       return (
                         <div key={role}>
                           <div className="mb-1 flex items-center gap-2">
@@ -289,12 +308,10 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                             <SelectTrigger><SelectValue placeholder={t('va.selectNode')} /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value={rotateValue}>{t('va.rotate')}</SelectItem>
-                              {localURL && (
-                                <SelectItem value={localValue}>
-                                  {t('va.localNode')}
-                                  <span className="ml-2 font-mono text-[11px] text-muted-foreground">{localURL.replace(/^https?:\/\//, '')}</span>
-                                </SelectItem>
-                              )}
+                              <SelectItem value={localValue}>
+                                {t('va.localNode')}
+                                <span className="ml-2 font-mono text-[11px] text-muted-foreground">{localURL.replace(/^https?:\/\//, '') || t('va.localNodeUnset')}</span>
+                              </SelectItem>
                               {preserved.map((url) => (
                                 <SelectItem key={url} value={url}>
                                   {url.replace(/^https?:\/\//, '')}
@@ -309,6 +326,15 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                               ))}
                             </SelectContent>
                           </Select>
+                          {localActive && (
+                            <Input
+                              className="mt-1 h-8 max-w-sm font-mono text-xs"
+                              value={localURL}
+                              onChange={(e) => setLocalAddress(role, e.target.value)}
+                              disabled={gated}
+                              placeholder={isScene ? 'http://video-structure-detect:8910' : 'http://video-structure-detect:8911'}
+                            />
+                          )}
                           {rotating && (
                             <p className="mt-1 text-[11px] text-surface-500">
                               {t('va.rotateOrder', { list: [current, ...extras].filter(Boolean).map((url) => url.replace(/^https?:\/\//, '')).join(' → ') })}
@@ -317,6 +343,12 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                         </div>
                       )
                     })}
+                    {mediaProblem && (
+                      <p className="flex items-start gap-1.5 break-all text-xs text-amber-400">
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                        {mediaProblem}
+                      </p>
+                    )}
                     {sceneLocalError && <p className="break-all text-xs text-red-400">Scene：{sceneLocalError}</p>}
                     {structureLocalError && <p className="break-all text-xs text-red-400">Structure：{structureLocalError}</p>}
                   </div>

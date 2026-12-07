@@ -792,6 +792,7 @@ const jaJP: Record<string, string> = {
   'va.rotate': '順番に振り分け',
   'va.savedValue': '保存済み',
   'va.rotateOrder': '振り分け順：{list}',
+  'va.localNodeUnset': '未設定',
   'va.localNode': 'ローカルノード',
   'va.installed': 'インストール済み',
   'va.notInstalled': '未検出',

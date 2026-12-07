@@ -792,6 +792,7 @@ const enUS: Record<string, string> = {
   'va.rotate': 'Rotate in order',
   'va.savedValue': 'saved',
   'va.rotateOrder': 'Rotation order: {list}',
+  'va.localNodeUnset': 'not set',
   'va.localNode': 'Local node',
   'va.installed': 'Installed',
   'va.notInstalled': 'Not found',
