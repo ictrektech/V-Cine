@@ -113,8 +113,24 @@ type VideoAnalysisClient struct {
 	sceneBases     atomic.Pointer[[]*url.URL]
 	structureBases atomic.Pointer[[]*url.URL]
 	// next 轮转起点计数器：让连续提交分摊到不同节点。
-	next       atomic.Uint64
+	next atomic.Uint64
+	// mediaURL 按目标节点改写媒体源地址；nil 表示沿用请求里的原地址。
+	mediaURL   func(targetBase, original string) string
 	httpClient *http.Client
+}
+
+// SetMediaURLResolver 注入媒体源地址解析：远端节点要自己回源拉流，
+// 地址必须从它那个方向看本机可达。nil 表示不改写。
+func (c *VideoAnalysisClient) SetMediaURLResolver(fn func(targetBase, original string) string) {
+	c.mediaURL = fn
+}
+
+// resolveMediaURL 让目标节点拿到对应的媒体源地址；未注入时保持原样。
+func (c *VideoAnalysisClient) resolveMediaURL(targetBase, original string) string {
+	if c.mediaURL == nil {
+		return original
+	}
+	return c.mediaURL(targetBase, original)
 }
 
 // NewVideoAnalysisClient 构造客户端。数组里第一个地址是主节点，后面是附加节点。
@@ -163,7 +179,11 @@ func (c *VideoAnalysisClient) SubmitDetectJob(ctx context.Context, request Detec
 	if strings.TrimSpace(request.VideoPath) == "" {
 		return nil, errors.New("video_path is required")
 	}
-	return c.submitJob(ctx, c.sceneBases.Load(), "", "/api/v2/scenes/detect/jobs", request)
+	return c.submitJob(ctx, c.sceneBases.Load(), "", "/api/v2/scenes/detect/jobs", func(target string) any {
+		next := request
+		next.VideoPath = c.resolveMediaURL(target, request.VideoPath)
+		return next
+	})
 }
 
 func (c *VideoAnalysisClient) GetDetectJob(ctx context.Context, base, jobID string) (*ExternalJob, error) {
@@ -179,7 +199,11 @@ func (c *VideoAnalysisClient) SubmitStructureJob(ctx context.Context, detectBase
 	if strings.TrimSpace(request.DetectJobID) == "" && len(request.Scenes) == 0 {
 		return nil, errors.New("detect_job_id or scenes is required")
 	}
-	return c.submitJob(ctx, c.structureBases.Load(), detectBase, "/api/v2/video/structure/jobs", request)
+	return c.submitJob(ctx, c.structureBases.Load(), detectBase, "/api/v2/video/structure/jobs", func(target string) any {
+		next := request
+		next.VideoPath = c.resolveMediaURL(target, request.VideoPath)
+		return next
+	})
 }
 
 func (c *VideoAnalysisClient) GetStructureJob(ctx context.Context, base, jobID string) (*ExternalJob, error) {
@@ -307,11 +331,11 @@ func (c *VideoAnalysisClient) checkHealth(ctx context.Context, bases *[]*url.URL
 // submitJob 按候选地址顺序依次尝试，第一个接受请求的节点生效。
 // preferredBase 非空时优先选同一主机的节点（见 tryOrder）。
 // shortcut: 请求已执行但响应丢失时会多创建一个外部 job；服务端 TTL 会清理，故不补偿。
-func (c *VideoAnalysisClient) submitJob(ctx context.Context, bases *[]*url.URL, preferredBase, endpoint string, request any) (*ExternalJobRef, error) {
+func (c *VideoAnalysisClient) submitJob(ctx context.Context, bases *[]*url.URL, preferredBase, endpoint string, build func(targetBase string) any) (*ExternalJobRef, error) {
 	var lastErr error
 	for _, base := range tryOrder(c.next.Add(1)-1, bases, preferredBase) {
 		var result ExternalJobRef
-		if err := c.doJSON(ctx, http.MethodPost, base, endpoint, request, &result); err != nil {
+		if err := c.doJSON(ctx, http.MethodPost, base, endpoint, build(base.String()), &result); err != nil {
 			lastErr = err
 			continue
 		}

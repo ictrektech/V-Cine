@@ -135,6 +135,10 @@ video_analysis:
   # vos 部署由 compose 自动注入 VCINE_VIDEO_ANALYSIS_MEDIA_BASE_URL，异机/异网拓扑改该 env 后重启
   # 可选内部媒体源令牌；留空表示仅依赖内网隔离
   source_token: ""
+  # 自动媒体源端口（一般不用填）：配了远端节点、而上面 media_base_url 只是本机/网桥地址
+  # （如 http://172.17.0.1:38086）时，V-Cine 会沿用它的端口，把主机换成本机出口 IP，
+  # 这样远端节点能拉到流。需要换端口时才填这里，它的优先级更高。
+  media_base_port: 0
   # 远程视频（webdav/alist/s3）结构化分析：默认关闭，开启后会消耗带宽且较慢
   remote_video_enabled: false
   # V-Cine 自己的结构化产物数据目录（默认跟随 cache_dir/structure，一般无需配置）

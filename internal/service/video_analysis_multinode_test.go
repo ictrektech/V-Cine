@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -121,5 +124,40 @@ func TestTryOrderPrefersDetectHost(t *testing.T) {
 	ordered = tryOrder(0, &bases, "http://node-c:8910")
 	if len(ordered) != 2 || ordered[0].Hostname() != "node-a" {
 		t.Fatalf("fallback order = %v", ordered)
+	}
+}
+
+// 每个候选节点都要收到「从它那个方向可达」的媒体源地址，而不是同一个地址。
+func TestSubmitStructureUsesPerNodeMediaURL(t *testing.T) {
+	var got []string
+	var mu struct{ sync.Mutex }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request StructureJobRequest
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		mu.Lock()
+		got = append(got, request.VideoPath)
+		mu.Unlock()
+		writeAnalysisResponse(t, w, http.StatusOK, 0, "ok", map[string]any{
+			"job_id": "structure-1", "status": "queued", "poll_url": "/api/v2/video/structure/jobs/structure-1",
+		})
+	}))
+	defer server.Close()
+
+	client, err := NewVideoAnalysisClient(nil, []string{server.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetMediaURLResolver(func(targetBase, original string) string {
+		return original + "?seen_by=" + targetBase
+	})
+	if _, err := client.SubmitStructureJob(context.Background(), "", StructureJobRequest{
+		VideoPath: "http://nowen-video:8080/internal/video-analysis/source/1", DetectJobID: "detect-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || !strings.HasSuffix(got[0], "?seen_by="+server.URL) {
+		t.Fatalf("video path = %v", got)
 	}
 }

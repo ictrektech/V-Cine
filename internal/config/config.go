@@ -3,6 +3,8 @@ package config
 import (
 	cryptoRand "crypto/rand"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -167,16 +169,19 @@ type VideoAnalysisConfig struct {
 	StructureLocalURL string `mapstructure:"structure_local_url" yaml:"structure_local_url" json:"structure_local_url"`
 	// SceneBaseURLs / StructureBaseURLs 是额外节点。提交时按轮转分摊，失败自动换下一个；
 	// 上面两个单值地址仍是第一个节点，保持单节点配置不变。
-	SceneBaseURLs       []string `mapstructure:"scene_base_urls" yaml:"scene_base_urls,omitempty" json:"scene_base_urls,omitempty"`
-	StructureBaseURLs   []string `mapstructure:"structure_base_urls" yaml:"structure_base_urls,omitempty" json:"structure_base_urls,omitempty"`
-	MediaBaseURL        string   `mapstructure:"media_base_url" yaml:"media_base_url" json:"media_base_url"`
-	SourceToken         string   `mapstructure:"source_token" yaml:"source_token" json:"source_token" enc:"true"`
-	RemoteVideoEnabled  bool     `mapstructure:"remote_video_enabled" yaml:"remote_video_enabled" json:"remote_video_enabled"`
-	AssetDir            string   `mapstructure:"asset_dir" yaml:"asset_dir" json:"asset_dir"`
-	MaxConcurrent       int      `mapstructure:"max_concurrent" yaml:"max_concurrent" json:"max_concurrent"`
-	PollIntervalSeconds int      `mapstructure:"poll_interval_seconds" yaml:"poll_interval_seconds" json:"poll_interval_seconds"`
-	JobTimeoutMinutes   int      `mapstructure:"job_timeout_minutes" yaml:"job_timeout_minutes" json:"job_timeout_minutes"`
-	DescribeEnabled     bool     `mapstructure:"describe_enabled" yaml:"describe_enabled" json:"describe_enabled"`
+	SceneBaseURLs     []string `mapstructure:"scene_base_urls" yaml:"scene_base_urls,omitempty" json:"scene_base_urls,omitempty"`
+	StructureBaseURLs []string `mapstructure:"structure_base_urls" yaml:"structure_base_urls,omitempty" json:"structure_base_urls,omitempty"`
+	MediaBaseURL      string   `mapstructure:"media_base_url" yaml:"media_base_url" json:"media_base_url"`
+	// MediaBasePort 自动模式的端口：留空 media_base_url 时，按目标节点探测本机出口 IP，
+	// 再用这个端口拼媒体源地址。容器看不到宿主端口映射，所以端口必须显式给。
+	MediaBasePort       int    `mapstructure:"media_base_port" yaml:"media_base_port" json:"media_base_port"`
+	SourceToken         string `mapstructure:"source_token" yaml:"source_token" json:"source_token" enc:"true"`
+	RemoteVideoEnabled  bool   `mapstructure:"remote_video_enabled" yaml:"remote_video_enabled" json:"remote_video_enabled"`
+	AssetDir            string `mapstructure:"asset_dir" yaml:"asset_dir" json:"asset_dir"`
+	MaxConcurrent       int    `mapstructure:"max_concurrent" yaml:"max_concurrent" json:"max_concurrent"`
+	PollIntervalSeconds int    `mapstructure:"poll_interval_seconds" yaml:"poll_interval_seconds" json:"poll_interval_seconds"`
+	JobTimeoutMinutes   int    `mapstructure:"job_timeout_minutes" yaml:"job_timeout_minutes" json:"job_timeout_minutes"`
+	DescribeEnabled     bool   `mapstructure:"describe_enabled" yaml:"describe_enabled" json:"describe_enabled"`
 	// DescribeConcurrency 本地场景描述（自定义 scene_describe_ai）的并发上限，默认 3。
 	DescribeConcurrency int `mapstructure:"describe_concurrency" yaml:"describe_concurrency" json:"describe_concurrency"`
 	// DescribeSceneTimeoutSeconds 单场景描述超时（秒），默认 90。
@@ -1796,13 +1801,27 @@ func generateRandomSecret(length int) string {
 func normalizeVideoAnalysisURLs(cfg *Config) {
 	cfg.VideoAnalysis.SceneBaseURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.SceneBaseURL), "/")
 	cfg.VideoAnalysis.StructureBaseURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.StructureBaseURL), "/")
-	// 本地节点地址未单独记录时（旧配置）默认就是主地址：升级后本地选项不会消失。
+	// 本地节点地址未单独记录时（旧配置）默认取主地址，让单机部署升级后本地选项仍在。
+	// 主地址是 IP 字面量时通常是 SSH 算力节点，不能当成本机地址，留空由界面填写。
 	cfg.VideoAnalysis.SceneLocalURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.SceneLocalURL), "/")
-	if cfg.VideoAnalysis.SceneLocalURL == "" {
+	if cfg.VideoAnalysis.SceneLocalURL == "" && !isIPHost(cfg.VideoAnalysis.SceneBaseURL) {
 		cfg.VideoAnalysis.SceneLocalURL = cfg.VideoAnalysis.SceneBaseURL
 	}
 	cfg.VideoAnalysis.StructureLocalURL = strings.TrimRight(strings.TrimSpace(cfg.VideoAnalysis.StructureLocalURL), "/")
-	if cfg.VideoAnalysis.StructureLocalURL == "" {
+	if cfg.VideoAnalysis.StructureLocalURL == "" && !isIPHost(cfg.VideoAnalysis.StructureBaseURL) {
 		cfg.VideoAnalysis.StructureLocalURL = cfg.VideoAnalysis.StructureBaseURL
 	}
+}
+
+// isIPHost 判断地址的主机部分是 IP 字面量。
+// shortcut: 用「主机是不是 IP」区分算力节点与本机服务名；主机名形式的 SSH 节点会被误判为本机。
+func isIPHost(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return net.ParseIP(parsed.Hostname()) != nil
 }

@@ -821,6 +821,8 @@ func (h *VideoAnalysisHandler) AvailableNodes(c *gin.Context) {
 	)
 
 	va := h.cfg.VideoAnalysisSnapshot()
+	// 远端节点要自己回源拉流：媒体源地址必须是它能访问到的地址。
+	mediaProblem := service.MediaSourceProblem(va.MediaBaseURL, va.MediaBasePort, append(va.SceneURLList(), va.StructureURLList()...))
 	scenePrimary := strings.TrimRight(strings.TrimSpace(va.SceneBaseURL), "/")
 	structurePrimary := strings.TrimRight(strings.TrimSpace(va.StructureBaseURL), "/")
 	sceneExtras := make(map[string]bool, len(va.SceneBaseURLs))
@@ -849,6 +851,7 @@ func (h *VideoAnalysisHandler) AvailableNodes(c *gin.Context) {
 		"items":             items,
 		"scene_primary":     scenePrimary,
 		"structure_primary": structurePrimary,
+		"media_problem":     mediaProblem,
 	}})
 }
 

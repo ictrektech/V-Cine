@@ -22,7 +22,7 @@ func healthServer(t *testing.T, service string) *httptest.Server {
 	}))
 }
 
-func portOf(t *testing.T, raw string) int {
+func testPortOf(t *testing.T, raw string) int {
 	t.Helper()
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -47,14 +47,14 @@ func TestProbeVideoAnalysisNodes(t *testing.T) {
 		{ID: "n2", Name: "客厅", Address: "127.0.0.2", Status: "online", Profile: "arm64-cpu"},
 	}
 	got := ProbeVideoAnalysisNodes(context.Background(), nodes,
-		portOf(t, scene.URL), portOf(t, structure.URL), time.Second)
+		testPortOf(t, scene.URL), testPortOf(t, structure.URL), time.Second)
 	if len(got) != 2 {
 		t.Fatalf("candidates = %d", len(got))
 	}
 	if !got[0].SceneOK || !got[0].StructureOK {
 		t.Fatalf("node 1 should serve both roles: %+v", got[0])
 	}
-	if got[0].SceneURL != "http://127.0.0.1:"+strconv.Itoa(portOf(t, scene.URL)) {
+	if got[0].SceneURL != "http://127.0.0.1:"+strconv.Itoa(testPortOf(t, scene.URL)) {
 		t.Fatalf("scene URL = %q", got[0].SceneURL)
 	}
 	if got[1].SceneOK || got[1].StructureOK {
@@ -74,7 +74,7 @@ func TestProbeVideoAnalysisNodesRejectsNonHealthResponse(t *testing.T) {
 
 	got := ProbeVideoAnalysisNodes(context.Background(),
 		[]ComputeNode{{ID: "n1", Address: "127.0.0.1"}},
-		portOf(t, server.URL), portOf(t, server.URL), time.Second)
+		testPortOf(t, server.URL), testPortOf(t, server.URL), time.Second)
 	if got[0].SceneOK || got[0].StructureOK {
 		t.Fatalf("non-health response must be unavailable: %+v", got[0])
 	}
@@ -88,7 +88,7 @@ func TestCheckAnalysisHealthProbesOnlyGivenAddress(t *testing.T) {
 	if _, err := CheckAnalysisHealth(context.Background(), alive.URL, true, time.Second); err != nil {
 		t.Fatalf("alive address should be ok: %v", err)
 	}
-	dead := "http://127.0.0.2:" + strconv.Itoa(portOf(t, alive.URL))
+	dead := "http://127.0.0.2:" + strconv.Itoa(testPortOf(t, alive.URL))
 	if _, err := CheckAnalysisHealth(context.Background(), dead, true, time.Second); err == nil {
 		t.Fatal("unreachable address must report an error")
 	}

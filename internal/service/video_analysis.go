@@ -148,6 +148,13 @@ func NewVideoAnalysisService(
 		describeEnabled: describeEnabled, wsHub: wsHub, logger: logger, pollInterval: pollInterval, jobTimeout: jobTimeout,
 		appCfg: appCfg,
 	}
+	// 远端节点自己回源拉流：把媒体源地址解析注入客户端，按目标节点给出可达地址。
+	// 放在构造函数里，保证每个客户端实例都被接上（不依赖上层显式调用）。
+	if setter, ok := client.(interface {
+		SetMediaURLResolver(func(targetBase, original string) string)
+	}); ok {
+		setter.SetMediaURLResolver(s.resolveMediaURL)
+	}
 	if appCfg != nil {
 		// 记录服务启动时实际使用的配置；运行期修改配置不影响已启动的服务。
 		s.enabled = appCfg.VideoAnalysis.Enabled
@@ -213,6 +220,33 @@ func (s *VideoAnalysisService) SetBaseURLs(sceneBaseURLs, structureBaseURLs []st
 // 默认媒体源地址：同一 compose 网络内的服务名（DNS 别名），
 // 容器 IP 变化不影响解析；异网/远程拓扑用环境变量 VCINE_VIDEO_ANALYSIS_MEDIA_BASE_URL 覆盖。
 const defaultAnalysisMediaBaseURL = "http://nowen-video:8080"
+
+// mediaSourceProblem 检查媒体源地址能否被远端节点拉取；只配本机时不限制。
+func (s *VideoAnalysisService) mediaSourceProblem() string {
+	if s.appCfg == nil {
+		return ""
+	}
+	cfg := s.appCfg.VideoAnalysisSnapshot()
+	candidates := append(cfg.SceneURLList(), cfg.StructureURLList()...)
+	return MediaSourceProblem(cfg.MediaBaseURL, cfg.MediaBasePort, candidates)
+}
+
+// resolveMediaURL 让目标节点拿到可达的媒体源地址。
+// 手填了远端可达地址时原样使用；否则按目标节点换成本机出口 IP + 端口（零配置）。
+func (s *VideoAnalysisService) resolveMediaURL(targetBase, original string) string {
+	if s.appCfg == nil {
+		return original
+	}
+	cfg := s.appCfg.VideoAnalysisSnapshot()
+	plan := PlanMediaBase(cfg.MediaBaseURL, cfg.MediaBasePort, append(cfg.SceneURLList(), cfg.StructureURLList()...))
+	resolved := resolveMediaForNode(original, targetBase, plan)
+	if resolved != original && s.logger != nil {
+		// WARN 级：这个地址错了，远端就会 ffprobe 连接失败，排障需要直接看到它。
+		s.logger.Warnw("media source resolved for node",
+			"target", targetBase, "manual", plan.Manual, "host", plan.Host, "port", plan.Port, "url", resolved)
+	}
+	return resolved
+}
 
 // buildAnalysisSourceURL 生成 detect/structure 可访问的内部媒体源 URL（按 mediaId 寻址）。
 func (s *VideoAnalysisService) buildAnalysisSourceURL(mediaID string) string {
@@ -404,6 +438,10 @@ func (s *VideoAnalysisService) SubmitMediaWithOutcome(mediaID string, options Vi
 	}
 	if options.IncludeDescriptions && !s.describeEnabled {
 		return nil, errors.New("场景描述功能未启用，请联系管理员在配置文件中开启 describe_enabled 选项")
+	}
+	// 远端节点要自己回源拉流，媒体源地址必须是它能访问到的地址；否则要等到对端 ffprobe 才报连接失败。
+	if problem := s.mediaSourceProblem(); problem != "" {
+		return nil, errors.New(problem)
 	}
 	if active, err := s.tasks.FindActiveByMediaID(mediaID); err == nil {
 		return &VideoAnalysisSubmitOutcome{Task: active, Result: "reused"}, nil

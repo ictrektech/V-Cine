@@ -289,6 +289,13 @@ func main() {
 	// WebSocket路由（需要认证）
 	r.GET("/api/ws", jwtMiddleware, handlers.WS.HandleWebSocket)
 
+	// 记录浏览器访问用的主机头：容器内看不到宿主地址，远端节点回源拉流时要用它。
+	// 必须挂在根路由上：admin 等分组是独立注册的，挂在 /api 组覆盖不到。
+	r.Use(func(c *gin.Context) {
+		service.SetObservedMediaHost(c.Request.Host)
+		c.Next()
+	})
+
 	// 需要认证的路由
 	api := r.Group("/api")
 	api.Use(jwtMiddleware)

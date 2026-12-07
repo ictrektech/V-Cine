@@ -12866,7 +12866,7 @@
         },
         {
           "kind": "JSON",
-          "native_expression": "http.StatusOK, gin.H{\"data\": gin.H{\n\t\t\"items\":             items,\n\t\t\"scene_primary\":     scenePrimary,\n\t\t\"structure_primary\": structurePrimary,\n\t}}"
+          "native_expression": "http.StatusOK, gin.H{\"data\": gin.H{\n\t\t\"items\":             items,\n\t\t\"scene_primary\":     scenePrimary,\n\t\t\"structure_primary\": structurePrimary,\n\t\t\"media_problem\":     mediaProblem,\n\t}}"
         }
       ]
     },
@@ -12918,7 +12918,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/workers/:id/start",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L1170",
+      "source": "internal/handler/video_analysis.go#L1173",
       "handler": "VideoAnalysis.StartComputeWorker",
       "parameters": [],
       "request_types": [],
@@ -12928,7 +12928,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/workers/:id/stop",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L1175",
+      "source": "internal/handler/video_analysis.go#L1178",
       "handler": "VideoAnalysis.StopComputeWorker",
       "parameters": [],
       "request_types": [],
@@ -12938,7 +12938,7 @@
       "method": "GET",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L858",
+      "source": "internal/handler/video_analysis.go#L861",
       "handler": "VideoAnalysis.ComputeNodes",
       "parameters": [],
       "request_types": [],
@@ -12957,7 +12957,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes/deploy",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L912",
+      "source": "internal/handler/video_analysis.go#L915",
       "handler": "VideoAnalysis.DeployComputeWorker",
       "parameters": [],
       "request_types": [
@@ -13002,7 +13002,7 @@
       "method": "POST",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes/:id/check",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L1010",
+      "source": "internal/handler/video_analysis.go#L1013",
       "handler": "VideoAnalysis.CheckComputeWorker",
       "parameters": [
         {
@@ -13031,7 +13031,7 @@
       "method": "DELETE",
       "path": "/api/admin/video-analysis/compute-scheduler/nodes/:id",
       "access": "admin",
-      "source": "internal/handler/video_analysis.go#L1097",
+      "source": "internal/handler/video_analysis.go#L1100",
       "handler": "VideoAnalysis.DeleteComputeWorker",
       "parameters": [
         {

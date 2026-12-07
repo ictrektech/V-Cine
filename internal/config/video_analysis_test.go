@@ -175,8 +175,8 @@ func TestVideoAnalysisCandidates(t *testing.T) {
 	}
 }
 
-// TestVideoAnalysisLocalURLDefaults 验证：旧配置没有本地节点地址时默认取主地址，
-// 已有独立记录时不被主地址覆盖（否则选了远端节点本地选项就消失）。
+// TestVideoAnalysisLocalURLDefaults 验证本地节点地址的缺省规则：
+// 服务名主地址可以继承（单机旧配置），IP 主地址是 SSH 算力节点，不能当成本机地址。
 func TestVideoAnalysisLocalURLDefaults(t *testing.T) {
 	legacy := &Config{VideoAnalysis: VideoAnalysisConfig{
 		SceneBaseURL: "http://scene-detection:8910", StructureBaseURL: "http://structure:8911/",
@@ -189,11 +189,17 @@ func TestVideoAnalysisLocalURLDefaults(t *testing.T) {
 		t.Fatalf("structure local = %q", legacy.VideoAnalysis.StructureLocalURL)
 	}
 
-	remote := &Config{VideoAnalysis: VideoAnalysisConfig{
-		SceneBaseURL: "http://10.0.0.21:48910", SceneLocalURL: "http://scene-detection:8910",
-	}}
+	remote := &Config{VideoAnalysis: VideoAnalysisConfig{SceneBaseURL: "http://10.144.144.192:48910"}}
 	normalizeVideoAnalysisURLs(remote)
-	if remote.VideoAnalysis.SceneLocalURL != "http://scene-detection:8910" {
-		t.Fatalf("scene local should keep its own value, got %q", remote.VideoAnalysis.SceneLocalURL)
+	if remote.VideoAnalysis.SceneLocalURL != "" {
+		t.Fatalf("IP primary must not become the local address, got %q", remote.VideoAnalysis.SceneLocalURL)
+	}
+
+	kept := &Config{VideoAnalysis: VideoAnalysisConfig{
+		SceneBaseURL: "http://10.144.144.192:48910", SceneLocalURL: "http://video-structure-detect:8910",
+	}}
+	normalizeVideoAnalysisURLs(kept)
+	if kept.VideoAnalysis.SceneLocalURL != "http://video-structure-detect:8910" {
+		t.Fatalf("explicit local address must be kept, got %q", kept.VideoAnalysis.SceneLocalURL)
 	}
 }
