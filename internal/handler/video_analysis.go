@@ -688,6 +688,8 @@ type computeSchedulerSettingsView struct {
 	TokenSet       bool              `json:"token_set"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
 	WorkerImages   map[string]string `json:"worker_images"`
+	// RoleImages 是 role -> profile -> 默认镜像，供界面按角色预填。
+	RoleImages map[string]map[string]string `json:"role_images"`
 	// Available 表示进程内已有可用的调度器客户端。
 	Available bool `json:"available"`
 }
@@ -700,6 +702,8 @@ type updateComputeSchedulerSettingsRequest struct {
 	TimeoutSeconds int    `json:"timeout_seconds"`
 	// WorkerImages 传非 null 时整体替换默认镜像映射；省略保持原值。
 	WorkerImages map[string]string `json:"worker_images"`
+	// RoleImages 传非 null 时整体替换角色镜像映射；省略保持原值。
+	RoleImages map[string]map[string]string `json:"role_images"`
 }
 
 func computeSchedulerView(cfg config.ComputeSchedulerConfig, available bool) computeSchedulerSettingsView {
@@ -709,6 +713,7 @@ func computeSchedulerView(cfg config.ComputeSchedulerConfig, available bool) com
 		TokenSet:       strings.TrimSpace(cfg.Token) != "",
 		TimeoutSeconds: cfg.TimeoutSeconds,
 		WorkerImages:   cfg.WorkerImages,
+		RoleImages:     cfg.RoleImages,
 		Available:      available,
 	}
 }
@@ -743,6 +748,9 @@ func (h *VideoAnalysisHandler) UpdateComputeSchedulerSettings(c *gin.Context) {
 				updated.WorkerImages[profile] = image
 			}
 		}
+	}
+	if req.RoleImages != nil {
+		updated.RoleImages = cleanRoleImages(req.RoleImages)
 	}
 	switch {
 	case req.ClearToken:
@@ -789,6 +797,29 @@ func (h *VideoAnalysisHandler) UpdateComputeSchedulerSettings(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
+// cleanRoleImages 丢弃空值、非法角色与空 Profile，避免部署时提交非法条目。
+func cleanRoleImages(raw map[string]map[string]string) map[string]map[string]string {
+	cleaned := map[string]map[string]string{}
+	for role, byProfile := range raw {
+		role = strings.TrimSpace(role)
+		if role != service.DeploymentRoleWorker && role != service.DeploymentRoleScene && role != service.DeploymentRoleStructure {
+			continue
+		}
+		for profile, image := range byProfile {
+			profile = strings.TrimSpace(profile)
+			image = strings.TrimSpace(image)
+			if profile == "" || image == "" {
+				continue
+			}
+			if cleaned[role] == nil {
+				cleaned[role] = map[string]string{}
+			}
+			cleaned[role][profile] = image
+		}
+	}
+	return cleaned
+}
+
 // 节点探测超时：单节点 3 秒，全部节点合计 8 秒。
 const (
 	availableNodesProbePerNode = 3 * time.Second
@@ -819,6 +850,17 @@ func (h *VideoAnalysisHandler) AvailableNodes(c *gin.Context) {
 	candidates := service.ProbeVideoAnalysisNodes(
 		probeCtx, nodes, service.DefaultSceneHostPort, service.DefaultStructureHostPort, availableNodesProbePerNode,
 	)
+	// 自管部署的端口由 Scheduler 分配，不在默认端口上，单独作为候选。
+	candidates = append(candidates, h.deploymentCandidates(probeCtx, nodes)...)
+	if h.logger != nil {
+		// 下拉框只展示这里返回的候选，排障时直接看这些地址。
+		entries := make([]string, 0, len(candidates))
+		for _, candidate := range candidates {
+			entries = append(entries, fmt.Sprintf("%s|%s|scene=%t|structure=%t",
+				candidate.Name, firstNonEmpty(candidate.SceneURL, candidate.StructureURL), candidate.SceneOK, candidate.StructureOK))
+		}
+		h.logger.Debugw("video analysis node candidates", "count", len(candidates), "items", entries)
+	}
 
 	va := h.cfg.VideoAnalysisSnapshot()
 	// 远端节点要自己回源拉流：媒体源地址必须是它能访问到的地址。
@@ -855,6 +897,40 @@ func (h *VideoAnalysisHandler) AvailableNodes(c *gin.Context) {
 	}})
 }
 
+// deploymentCandidates 把本应用自己部署的场景检测 / 结构化服务列成候选节点。
+//
+// 部署的宿主端口由 Scheduler 从 42000-42999 分配，按节点地址拼默认端口探测不到。
+func (h *VideoAnalysisHandler) deploymentCandidates(ctx context.Context, nodes []service.ComputeNode) []service.VideoAnalysisNodeCandidate {
+	if h.computeScheduler == nil {
+		return nil
+	}
+	deployments, err := h.computeScheduler.Deployments(ctx)
+	if err != nil {
+		return nil
+	}
+	names := make(map[string]service.ComputeNode, len(nodes))
+	for _, node := range nodes {
+		names[node.ID] = node
+	}
+	endpoints := make([]service.DeploymentEndpoint, 0, len(deployments))
+	for _, deployment := range deployments {
+		if deployment.State != "running" || strings.TrimSpace(deployment.Endpoint) == "" {
+			continue
+		}
+		node := names[deployment.TargetID]
+		name := deployment.Host
+		if node.Name != "" {
+			name = node.Name
+		}
+		endpoints = append(endpoints, service.DeploymentEndpoint{
+			ID: deployment.ID, NodeID: deployment.TargetID, Name: name,
+			Address: node.Address, Profile: deployment.Profile,
+			Role: deploymentRole(deployment.Config), Endpoint: deployment.Endpoint,
+		})
+	}
+	return service.ProbeDeploymentCandidates(ctx, endpoints, availableNodesProbePerNode)
+}
+
 // ComputeNodes 节点管理面板：节点清单、部署、授权与镜像。
 //
 // 一次性返回渲染表格所需的全部数据；单项失败只记在对应字段，不整体失败。
@@ -868,11 +944,13 @@ func (h *VideoAnalysisHandler) ComputeNodes(c *gin.Context) {
 	defer cancel()
 
 	payload := gin.H{
-		"app_id":  cfg.AppID,
-		"images":  cfg.WorkerImages,
-		"nodes":   []any{},
-		"workers": []any{},
-		"access":  nil,
+		"app_id":              cfg.AppID,
+		"images":              cfg.WorkerImages,
+		"role_images":         cfg.RoleImages,
+		"role_image_defaults": cfg.RoleImageDefaults,
+		"nodes":               []any{},
+		"workers":             []any{},
+		"access":              nil,
 	}
 	if nodes, err := h.computeScheduler.ManagedNodes(ctx); err == nil {
 		payload["nodes"] = nodes
@@ -892,7 +970,7 @@ func (h *VideoAnalysisHandler) ComputeNodes(c *gin.Context) {
 				"id": deployment.ID, "target_id": deployment.TargetID, "target_kind": deployment.TargetKind,
 				"host": deployment.Host, "profile": deployment.Profile, "image": deployment.Image,
 				"state": deployment.State, "endpoint": deployment.Endpoint, "last_error": deployment.LastError,
-				"executors": []any{},
+				"role": deploymentRole(deployment.Config), "executors": []any{},
 			}
 			if executors, eerr := h.computeScheduler.DeploymentExecutors(ctx, deployment.ID); eerr == nil {
 				row["executors"] = executors
@@ -922,6 +1000,7 @@ func (h *VideoAnalysisHandler) DeployComputeWorker(c *gin.Context) {
 		Target  string `json:"target_kind"`
 		Profile string `json:"profile"`
 		Image   string `json:"image"`
+		Role    string `json:"role"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
@@ -933,6 +1012,11 @@ func (h *VideoAnalysisHandler) DeployComputeWorker(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少节点或硬件 Profile"})
 		return
 	}
+	role, roleErr := normalizeDeploymentRole(req.Role)
+	if roleErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": roleErr.Error()})
+		return
+	}
 	cfg := h.computeScheduler.Config()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(maxInt(cfg.TimeoutSeconds, 5))*time.Second)
 	defer cancel()
@@ -942,13 +1026,17 @@ func (h *VideoAnalysisHandler) DeployComputeWorker(c *gin.Context) {
 	channelMode := accessErr == nil && access != nil && access.Automatic
 	image := strings.TrimSpace(req.Image)
 	if image == "" {
+		image = strings.TrimSpace(cfg.RoleImages[role][profile])
+	}
+	if image == "" && role == service.DeploymentRoleWorker {
+		// 旧配置只存了 Worker 的镜像，继续兼容。
 		image = strings.TrimSpace(cfg.WorkerImages[profile])
 	}
 	if image == "" && access != nil {
 		image = strings.TrimSpace(access.Images[profile])
 	}
 	if image == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "尚未配置 worker 镜像：请在 v-cine 配置 worker_images，或在 V-Scheduler 授权本应用该 Profile 的镜像"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "尚未配置该角色的镜像：请在部署表单里填写并勾选「记为默认值」，或配置 compute_scheduler.role_images，或在 V-Scheduler 授权本应用该 Profile 的镜像"})
 		return
 	}
 	if err := service.ValidateWorkerImage(image); err != nil {
@@ -960,12 +1048,13 @@ func (h *VideoAnalysisHandler) DeployComputeWorker(c *gin.Context) {
 		kind = "ssh"
 	}
 	deployment, err := h.computeScheduler.CreateDeployment(ctx, service.ComputeDeploymentInput{
-		RequestKey:    workerRequestKey(nodeID, profile),
+		RequestKey:    workerRequestKey(nodeID, profile, role),
 		TargetKind:    kind,
 		TargetID:      nodeID,
 		Profile:       profile,
 		Image:         image,
-		ContainerPort: cfg.WorkerContainerPort,
+		Role:          role,
+		ContainerPort: service.RoleContainerPort(role, cfg.WorkerContainerPort),
 		ChannelMode:   channelMode,
 	})
 	if err != nil {
@@ -1027,7 +1116,7 @@ func (h *VideoAnalysisHandler) CheckComputeWorker(c *gin.Context) {
 
 // ComputeWorkerCheck 「检查」的结论：这个 Worker 现在能不能用。
 type ComputeWorkerCheck struct {
-	// OK 为 true 表示容器在运行且 Worker 应答了 /healthz。
+	// OK 为 true 表示容器在运行且服务应答了健康接口。
 	OK bool `json:"ok"`
 	// Reason 是给界面用的判定码：ok / not_running / no_endpoint / unreachable。
 	Reason   string `json:"reason"`
@@ -1042,9 +1131,30 @@ type ComputeWorkerCheck struct {
 // computeProbeTimeout 单次探测 Worker 的超时。
 const computeProbeTimeout = 3 * time.Second
 
+// firstNonEmpty 返回第一个非空字符串，日志里用来挑出候选的主地址。
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// computeHealthPath 返回角色对应的健康接口。
+//
+// v-cine Worker 自己暴露 /healthz；video-structure 的两个服务在 /api/health。
+func computeHealthPath(role string) string {
+	switch role {
+	case service.DeploymentRoleScene, service.DeploymentRoleStructure:
+		return "/api/health"
+	}
+	return "/healthz"
+}
+
 // probeComputeWorker 判断部署是否可用。
 //
-// 调度器的 state 只说明容器在跑；能不能用还要看 Worker 是否应答 /healthz。
+// 调度器的 state 只说明容器在跑；能不能用还要看服务是否应答健康接口。
 // 探测地址取自调度器返回的端点，只允许 http/https。
 func probeComputeWorker(ctx context.Context, deployment *service.ComputeDeployment) ComputeWorkerCheck {
 	check := ComputeWorkerCheck{State: deployment.State, Endpoint: deployment.Endpoint}
@@ -1058,7 +1168,7 @@ func probeComputeWorker(ctx context.Context, deployment *service.ComputeDeployme
 		check.Reason = "no_endpoint"
 		return check
 	}
-	target.Path = strings.TrimRight(target.Path, "/") + "/healthz"
+	target.Path = strings.TrimRight(target.Path, "/") + computeHealthPath(deploymentRole(deployment.Config))
 	probeCtx, cancel := context.WithTimeout(ctx, computeProbeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target.String(), nil)
@@ -1084,8 +1194,20 @@ func probeComputeWorker(ctx context.Context, deployment *service.ComputeDeployme
 	var health struct {
 		Status string `json:"status"`
 		Mode   string `json:"mode"`
+		// video-structure 把 status 放在统一响应信封的 data 里。
+		Data *struct {
+			Status string `json:"status"`
+		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &health); err != nil || health.Status != "ok" {
+	if err := json.Unmarshal(body, &health); err != nil {
+		check.Reason = "unreachable"
+		check.Detail = "Worker 健康检查返回的不是 JSON"
+		return check
+	}
+	if health.Status == "" && health.Data != nil {
+		health.Status = health.Data.Status
+	}
+	if health.Status != "ok" {
 		check.Reason = "unreachable"
 		check.Detail = "Worker 健康检查没有返回 ok"
 		return check
@@ -1116,8 +1238,12 @@ func (h *VideoAnalysisHandler) DeleteComputeWorker(c *gin.Context) {
 //
 // 末尾带随机后缀：removed 是终态，同一 request_key 重放只会返回那条旧记录
 // （调度器按 request_key 去重），不会真的重新部署。
-func workerRequestKey(nodeID, profile string) string {
+func workerRequestKey(nodeID, profile, role string) string {
 	raw := "v-cine-" + nodeID + "-" + profile
+	if role != "" && role != service.DeploymentRoleWorker {
+		// 同一节点同一 Profile 要能同时跑场景检测、结构化与 Worker，键必须区分角色。
+		raw += "-" + role
+	}
 	cleaned := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
 			return r
@@ -1130,6 +1256,26 @@ func workerRequestKey(nodeID, profile string) string {
 		cleaned = cleaned[:max]
 	}
 	return cleaned + suffix
+}
+
+// deploymentRole 从部署配置里取角色；旧部署没有该字段，按 Worker 处理。
+func deploymentRole(config map[string]any) string {
+	if role, ok := config["role"].(string); ok && role != "" {
+		return role
+	}
+	return service.DeploymentRoleWorker
+}
+
+// normalizeDeploymentRole 校验部署角色；空值按 Worker 处理。
+func normalizeDeploymentRole(raw string) (string, error) {
+	switch role := strings.TrimSpace(raw); role {
+	case "", service.DeploymentRoleWorker:
+		return service.DeploymentRoleWorker, nil
+	case service.DeploymentRoleScene, service.DeploymentRoleStructure:
+		return role, nil
+	default:
+		return "", errors.New("未知的部署角色：只能是 worker、scene-detect 或 structure")
+	}
 }
 
 // randomHex 返回 2*n 位小写十六进制随机串。

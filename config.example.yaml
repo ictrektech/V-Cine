@@ -135,9 +135,10 @@ video_analysis:
   # vos 部署由 compose 自动注入 VCINE_VIDEO_ANALYSIS_MEDIA_BASE_URL，异机/异网拓扑改该 env 后重启
   # 可选内部媒体源令牌；留空表示仅依赖内网隔离
   source_token: ""
-  # 自动媒体源端口（一般不用填）：配了远端节点、而上面 media_base_url 只是本机/网桥地址
-  # （如 http://172.17.0.1:38086）时，V-Cine 会沿用它的端口，把主机换成本机出口 IP，
-  # 这样远端节点能拉到流。需要换端口时才填这里，它的优先级更高。
+  # 自动媒体源端口（一般不用填）：配了远端节点、而媒体源主机需要自动判定时，
+  # V-Cine 会用这个端口拼地址。主机按顺序取：远端可达的 media_base_url →
+  # 最近一次请求的 X-Forwarded-Host / Host（浏览器访问用的地址）→ 按节点选路的出口 IP。
+  # 只有端口要换时才填这里，它的优先级更高。
   media_base_port: 0
   # 远程视频（webdav/alist/s3）结构化分析：默认关闭，开启后会消耗带宽且较慢
   remote_video_enabled: false
@@ -179,6 +180,15 @@ compute_scheduler:
   worker_images: {}
   #  {jetson-orin: localhost/v-cine-worker:dev}
   #  {jetson-orin: registry.example.com/team/v-cine-worker:orin}
+  # 按「角色 + Profile」的默认镜像。部署表单按角色预填，勾选「记为默认值」写这里。
+  # 角色：worker / scene-detect / structure。同一 Profile 跑两个服务时镜像可能不同。
+  # 视频分析角色即使这里是空的也能预填：代码里有按架构的出厂默认值 role_image_defaults
+  # （x86_64 / aarch64 → 镜像），需要覆盖时才在下面写。
+  role_images: {}
+  # role_image_defaults: {x86_64: registry.example.com/team/video-structure:amd_20261028}
+  role_image_defaults: {}
+  #  {scene-detect: {jetson-orin: registry.example.com/team/video-structure:orin}}
+  #  {structure: {jetson-orin: registry.example.com/team/video-structure:orin}}
 
 # ==================== Emby / Jellyfin 兼容层配置 ====================
 # 用于移动端 Emby/Infuse/Jellyfin 客户端登录与播放。无需客户端额外配置，

@@ -58,6 +58,8 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
   const [deployNode, setDeployNode] = useState('')
   const [deployProfile, setDeployProfile] = useState('')
   const [deployImage, setDeployImage] = useState('')
+  // worker = v-cine 自己的 Worker；另外两个把 video-structure 镜像跑成对应服务。
+  const [deployRole, setDeployRole] = useState('worker')
   const [saveDefaultImage, setSaveDefaultImage] = useState(true)
   const [deploying, setDeploying] = useState(false)
 
@@ -100,6 +102,32 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
   const imageProfiles = Object.keys(images)
   const nodes = data?.nodes || []
   const workers = data?.workers || []
+  // 节点架构归一化：调度器报 x86_64 / aarch64，也接受 amd64 / arm64。
+  const archOf = useCallback(
+    (nodeID: string) => {
+      const node = nodes.find((item) => item.id === nodeID)
+      const raw = (node?.arch || '').toLowerCase()
+      if (raw.startsWith('aarch') || raw.startsWith('arm')) return 'aarch64'
+      if (raw === 'amd64' || raw === 'x86_64' || raw === 'x64') return 'x86_64'
+      // 节点没报架构时按 Profile 推断：amd-* 是 x86_64，其余（arm-*/jetson-*/dgx-spark）是 aarch64。
+      const profile = (node?.profile || node?.detected_profile || '').toLowerCase()
+      if (profile.startsWith('amd')) return 'x86_64'
+      if (profile) return 'aarch64'
+      return ''
+    },
+    [nodes],
+  )
+  // 默认镜像按「角色 + Profile」取：角色镜像 → 授权清单/旧 worker_images →
+  // 视频分析角色用架构默认镜像（出厂值，选中角色就能直接部署）。
+  const imageFor = useCallback(
+    (role: string, profile: string, nodeID = deployNode) => {
+      const saved = data?.role_images?.[role]?.[profile] || images[profile] || ''
+      if (saved || role === 'worker') return saved
+      const arch = archOf(nodeID)
+      return (arch && data?.role_image_defaults?.[arch]) || ''
+    },
+    [data, images, archOf, deployNode],
+  )
   // 镜像可以手填，所以所有节点都可部署；Profile 取节点自身与兼容列表。
   const deployableNodes = nodes
   const profilesForNode = useMemo(() => {
@@ -133,25 +161,26 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
     const first = deployableNodes[0]
     setDeployNode(first?.id || '')
     const profile = first?.profile || first?.detected_profile || ''
+    setDeployRole('worker')
     setDeployProfile(profile)
-    setDeployImage(images[profile] || '')
+    setDeployImage(imageFor('worker', profile))
   }
 
   const deploy = async () => {
-    if (!deployNode || !deployProfile || !(deployImage.trim() || images[deployProfile])) return
+    if (!deployNode || !deployProfile || !(deployImage.trim() || imageFor(deployRole, deployProfile))) return
     setDeploying(true)
     setError('')
-    const image = deployImage.trim() || images[deployProfile]
+    const image = deployImage.trim() || imageFor(deployRole, deployProfile)
     try {
-      await videoAnalysisApi.deployComputeNode({ node_id: deployNode, profile: deployProfile, image })
-      // 顺便记住这个 Profile 的默认镜像，下次部署不用重填。
-      if (saveDefaultImage && settings && image && settings.worker_images?.[deployProfile] !== image) {
-        await videoAnalysisApi.updateComputeScheduler({
-          enabled: settings.enabled,
-          base_url: settings.base_url,
-          worker_images: { ...(settings.worker_images || {}), [deployProfile]: image },
-        })
-        setSettings({ ...settings, worker_images: { ...(settings.worker_images || {}), [deployProfile]: image } })
+      await videoAnalysisApi.deployComputeNode({ node_id: deployNode, profile: deployProfile, image, role: deployRole })
+      // 顺便把这个「角色 + Profile」的默认镜像记下来，下次部署不用重填。
+      if (saveDefaultImage && settings && image && settings.role_images?.[deployRole]?.[deployProfile] !== image) {
+        const roleImages = {
+          ...(settings.role_images || {}),
+          [deployRole]: { ...(settings.role_images?.[deployRole] || {}), [deployProfile]: image },
+        }
+        await videoAnalysisApi.updateComputeScheduler({ enabled: settings.enabled, base_url: settings.base_url, role_images: roleImages })
+        setSettings({ ...settings, role_images: roleImages })
       }
       setDeployOpen(false)
       await loadNodes()
@@ -188,7 +217,8 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
     }
   }
 
-  const missingImage = Object.keys(images).length === 0
+  // 视频分析角色有架构默认镜像，只有连它也没有时才提示「未配置默认镜像」。
+  const missingImage = Object.keys(images).length === 0 && Object.keys(data?.role_image_defaults || {}).length === 0
   const notConnected = !settings?.token_set || !settings?.base_url
 
   return (
@@ -288,7 +318,7 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
                           const node = nodes.find((item) => item.id === id)
                           const profile = node?.profile || node?.detected_profile || ''
                           setDeployProfile(profile)
-                          setDeployImage(images[profile] || '')
+                          setDeployImage(imageFor(deployRole, profile, id))
                         }}
                       >
                         <SelectTrigger className="w-full"><SelectValue placeholder={t('vn.pickNode')} /></SelectTrigger>
@@ -303,7 +333,7 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
                     </div>
                     <div className="space-y-1">
                       <span className="text-xs font-medium text-muted-foreground">{t('vn.colConfig')}</span>
-                      <Select value={deployProfile} onValueChange={(profile) => { setDeployProfile(profile); setDeployImage(images[profile] || '') }}>
+                      <Select value={deployProfile} onValueChange={(profile) => { setDeployProfile(profile); setDeployImage(imageFor(deployRole, profile)) }}>
                         <SelectTrigger className="w-full"><SelectValue placeholder={t('vn.pickProfile')} /></SelectTrigger>
                         <SelectContent>
                           {profilesForNode.map((profile) => (
@@ -313,11 +343,28 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
                       </Select>
                     </div>
                     <div className="space-y-1 sm:col-span-2">
+                      <span className="text-xs font-medium text-muted-foreground">{t('vn.role')}</span>
+                      <Select
+                        value={deployRole}
+                        onValueChange={(role) => {
+                          setDeployRole(role)
+                          setDeployImage(imageFor(role, deployProfile))
+                        }}
+                      >
+                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="worker">{t('vn.roleWorker')}</SelectItem>
+                          <SelectItem value="scene-detect">{t('vn.roleScene')}</SelectItem>
+                          <SelectItem value="structure">{t('vn.roleStructure')}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1 sm:col-span-2">
                       <span className="text-xs font-medium text-muted-foreground">{t('vn.image')}</span>
                       <Input
                         value={deployImage}
                         onChange={(e) => setDeployImage(e.target.value)}
-                        placeholder={images[deployProfile] || 'registry.example.com/team/v-cine-worker:orin'}
+                        placeholder={imageFor(deployRole, deployProfile) || (deployRole === 'worker' ? 'registry.example.com/team/v-cine-worker:orin' : 'registry.example.com/team/video-structure:arm_20261028_efb785b')}
                       />
                       <p className="text-xs text-surface-500">{t('vn.imageHint')}</p>
                       <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
@@ -332,7 +379,7 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
                   </div>
                   <div className="flex justify-end gap-2">
                     <Button variant="outline" size="sm" onClick={() => setDeployOpen(false)} disabled={deploying}>{t('common.cancel')}</Button>
-                    <Button size="sm" onClick={deploy} disabled={deploying || !deployNode || !deployProfile || !(deployImage.trim() || images[deployProfile])}>
+                    <Button size="sm" onClick={deploy} disabled={deploying || !deployNode || !deployProfile || !(deployImage.trim() || imageFor(deployRole, deployProfile))}>
                       {deploying && <Loader2 className="h-4 w-4 animate-spin" />}
                       {t('vn.deploy')}
                     </Button>
@@ -372,7 +419,12 @@ export default function ComputeNodesDrawer({ open, onOpenChange }: ComputeNodesD
                                 <div className="text-xs text-muted-foreground">{node?.address || worker.host}</div>
                               </td>
                               <td className="px-3 py-2">
-                                <div>{worker.profile}</div>
+                                <div>
+                                  {worker.profile}
+                                  {worker.role && worker.role !== 'worker' && (
+                                    <span className="ml-1 text-xs text-muted-foreground">{worker.role}</span>
+                                  )}
+                                </div>
                                 <div className="max-w-[200px] truncate text-xs text-muted-foreground" title={worker.image}>{worker.image}</div>
                               </td>
                               <td className="px-3 py-2">

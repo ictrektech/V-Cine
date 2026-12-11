@@ -111,6 +111,8 @@ type ComputeDeployment struct {
 	State      string `json:"state"`
 	Endpoint   string `json:"endpoint"`
 	LastError  string `json:"last_error"`
+	// Config 是部署时提交的配置；control 里的 role 决定这台部署跑哪个服务。
+	Config map[string]any `json:"config"`
 }
 
 // ComputeNode 可控的算力节点（来自 /managed-nodes）。
@@ -144,10 +146,38 @@ type ComputeDeploymentInput struct {
 	Profile       string `json:"profile"`
 	Image         string `json:"image"`
 	ContainerPort int    `json:"container_port"`
+	// Role 写进 config.role，供视频分析镜像选角色（场景检测 / 结构化）。
+	// 为空表示 v-cine 自己的 Worker，不改原有配置。
+	Role string `json:"role"`
 	// ChannelMode 为 true 时使用 V-Scheduler 的私有通道模式
 	// （application-backend-v1）：注入通道凭据，调度器可探测能力。
 	// 该模式要求应用在已安装的 Compose 里声明 x-v-scheduler-backend-images。
 	ChannelMode bool `json:"channel_mode"`
+}
+
+// 部署角色。scene-detect 与 structure 交给视频分析镜像自行启动。
+const (
+	DeploymentRoleWorker    = "worker"
+	DeploymentRoleScene     = "scene-detect"
+	DeploymentRoleStructure = "structure"
+)
+
+// 视频分析服务在容器内的默认端口，与 video-structure 应用包一致。
+const (
+	SceneContainerPort     = 8910
+	StructureContainerPort = 8911
+)
+
+// RoleContainerPort 返回某个角色在容器内的监听端口。
+// Worker 用配置里的端口；场景检测与结构化用各自服务的固定端口。
+func RoleContainerPort(role string, workerPort int) int {
+	switch role {
+	case DeploymentRoleScene:
+		return SceneContainerPort
+	case DeploymentRoleStructure:
+		return StructureContainerPort
+	}
+	return workerPort
 }
 
 // WorkerConfigMode 返回本次部署应写入的 config.mode。
@@ -292,6 +322,10 @@ func (c *ComputeSchedulerClient) CreateDeployment(ctx context.Context, input Com
 	if !input.ChannelMode {
 		// 手工授权部署：带上 Profile，Worker 用它做自检与日志。
 		config["profile"] = input.Profile
+	}
+	if input.Role != "" && input.Role != DeploymentRoleWorker {
+		// 视频分析角色：镜像入口读 config.role 决定起哪个服务。
+		config["role"] = input.Role
 	}
 	body := map[string]any{
 		"request_key": input.RequestKey,

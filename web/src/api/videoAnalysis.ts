@@ -71,12 +71,13 @@ export const videoAnalysisApi = {
     clear_token?: boolean
     timeout_seconds?: number
     worker_images?: Record<string, string>
+    role_images?: Record<string, Record<string, string>>
   }) => api.put('/admin/video-analysis/compute-scheduler', data),
 
   computeNodes: () =>
     api.get<{ data: VideoAnalysisComputeNodesPayload }>('/admin/video-analysis/compute-scheduler/nodes'),
 
-  deployComputeNode: (data: { node_id: string; target_kind?: string; profile: string; image?: string }) =>
+  deployComputeNode: (data: { node_id: string; target_kind?: string; profile: string; image?: string; role?: string }) =>
     api.post<{ data: VideoAnalysisWorkerRow }>('/admin/video-analysis/compute-scheduler/nodes/deploy', data),
 
   checkComputeNode: (id: string) =>

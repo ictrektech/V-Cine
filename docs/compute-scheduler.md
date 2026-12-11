@@ -4,20 +4,23 @@
 
 **已实现**
 
-- 在 v-cine 里部署、检查、启动、停止、删除分节点上的 Worker 容器。
-- 记录默认 Worker 镜像（按硬件 Profile）。
+- 在 v-cine 里部署、检查、启动、停止、删除分节点上的后端容器，按角色区分：
+  `v-cine Worker`、场景检测（`scene-detect`）、视频结构化（`structure`）。
+- 记录默认镜像：按角色 + 硬件 Profile（`role_images`），视频分析角色另有按架构的
+  出厂默认值（`role_image_defaults`）。
 - 读取 V-Scheduler 的节点清单、部署授权、本应用部署与已登记 executor。
 - 调度器客户端只覆盖这些管理接口：`/managed-nodes`、`/backend-deployment-access`、
   `/backend-deployments`（含 start / stop / 删除 / models）。
+- 「视频分析」的节点候选包含本应用自管的部署，地址直接用部署端点。
 
 **不在范围**
 
-- 场景检测与视频结构化归外部服务，v-cine 只调它的接口，不登记它们的 executor。
-  多节点的做法是 `video_analysis.scene_base_urls` / `structure_base_urls` 直连，
-  不经过 V-Scheduler，见[视频分析部署指南](video-analysis-deployment.md#多节点可选)。
-- Worker 模式已实现骨架：`/healthz`、`/scheduler/capabilities`、
-  `/scheduler/executions/{attempt}/{start,inspect,cancel}`。
-  执行请求返回 `501 NO_TASK_TYPES_REGISTERED`，因为还没有自有任务类型。
+- v-cine 只操作自己的部署；不动 V-Scheduler 里其它应用的部署。
+- 场景检测与结构化的任务调度仍走 HTTP 直连，不登记 executor。也支持不走 V-Scheduler
+  的手工部署：无 VOS 的机器用 [手工 compose](video-analysis-deployment.md#在无-vos-的机器上部署手工-compose)。
+- Worker 模式仍只是骨架：`/healthz`、`/scheduler/capabilities`、
+  `/scheduler/executions/{attempt}/{start,inspect,cancel}`。执行请求返回
+  `501 NO_TASK_TYPES_REGISTERED`，因为还没有自有任务类型。
 
 ## 2. 镜像形态：一个镜像两种模式
 
@@ -39,8 +42,16 @@ compute_scheduler:
   timeout_seconds: 15
   app_id: com.ictrek.v-cine       # 用于查询部署授权
   worker_container_port: 8911     # Worker 容器内端口
-  worker_images: {}               # profile -> 镜像
+  worker_images: {}               # profile -> 镜像（旧字段，只对 Worker 角色生效）
+  role_images:                    # role -> profile -> 镜像；部署表单按角色预填
+    scene-detect: {jetson-orin: "registry.example.com/team/video-structure:orin"}
+    structure: {jetson-orin: "registry.example.com/team/video-structure:orin"}
+  role_image_defaults: {}         # 架构 -> 镜像的出厂默认值，覆盖代码内置值时才写
 ```
+
+镜像来源优先级：部署表单手填值 → `role_images[角色][Profile]` → `worker_images[Profile]`（仅 Worker）
+→ V-Scheduler 授权清单 → `role_image_defaults[架构]`（仅视频分析角色，代码内置出厂值）。
+在部署表单勾选「记为默认值」会写入 `role_images`。
 
 也可以在「节点管理」卡片顶部直接填写调度器地址与 token，保存后立即生效。
 
@@ -56,7 +67,7 @@ token 会加密写入 `config/compute_scheduler.yaml`（`ENC:` 前缀），重�
 1. **调度器连接**：地址、token、保存并加载、刷新。
 2. **告警条**：未配置默认镜像、部署授权读取失败。
 3. **Worker 列表**：节点、配置、状态、已登记 executor、地址、操作。
-4. **部署节点**：选节点与 Profile，镜像可手填，可勾选记为默认值。
+4. **部署节点**：选节点、Profile 与角色，镜像可手填，可勾选记为默认值。
 5. **操作**：检查、启动、停止、删除。
 
 部署后不需要再点「启动」：调度器对 `pending` 会自动拉起容器，v-cine 提交部署后
@@ -66,17 +77,18 @@ token 会加密写入 `config/compute_scheduler.yaml`（`ENC:` 前缀），重�
 `removed`（已删干净）与 `deleting`（正在删）的行都不在面板显示，
 所以点一次「删除」行就消失，不需要重复点。
 
-「检查」不只读状态，还给结论：重新读取部署状态，并探测该 Worker 的 `/healthz`
-（3 秒超时），结果直接写在状态列下方。
+「检查」不只读状态，还给结论：重新读取部署状态，并探测该部署的健康接口（3 秒超时），
+结果直接写在状态列下方。视频分析角色（`scene-detect` / `structure`）探 `/api/health`，
+其它角色探 `/healthz`；返回体同时认顶层 `status` 与统一响应信封里的 `data.status`。
 
 | 结论 | 含义 |
 |---|---|
-| 有效：Worker 应答正常（mode） | 容器在运行，`/healthz` 返回 `status: ok` |
+| 有效：Worker 应答正常（mode） | 容器在运行，健康接口返回 `status: ok` |
 | 无效：容器未运行（state） | 调度器状态不是 `running`，附带 `last_error` |
 | 无效：调度器还没有分配地址 | 部署没有 endpoint，容器还没起来 |
 | 无效：连不上 Worker（detail） | 容器在跑但探测失败，多半是端口未监听或网络被挡 |
 
-手工授权模式下没有通道凭据，但 `/healthz` 不需要凭据，所以「检查」照样有效。
+手工授权模式下没有通道凭据，但健康接口不需要凭据，所以「检查」照样有效。
 
 节点清单与部署读取使用 v-cine 的 submitter 服务身份；写操作受 V-Scheduler 授权约束。
 
@@ -96,14 +108,19 @@ curl -X PUT "$SCHEDULER/scheduler/api/v1/backend-deployment-access/com.ictrek.v-
 
 | 字段 | 值 |
 |---|---|
-| `request_key` | `v-cine-<节点 ID>-<Profile>-<8 位随机>`（每次部署新建记录；`removed` 是终态，复用旧键只会拿回旧记录） |
+| `request_key` | `v-cine-<节点 ID>-<Profile>[-<角色>]-<8 位随机>`（每次部署新建记录；`removed` 是终态，复用旧键只会拿回旧记录） |
 | `target.kind` | 默认 `ssh` |
 | `target.id` / `target.profile` | 节点与硬件 Profile |
-| `image` | 手填值 → 配置 `worker_images` → V-Scheduler 授权清单 |
-| `container_port` | `worker_container_port` |
+| `image` | 手填值 → `role_images` → `worker_images`（仅 Worker）→ 授权清单 → `role_image_defaults` |
+| `role` | `worker`（默认）、`scene-detect`、`structure` |
+| `container_port` | `worker` → `worker_container_port`；`scene-detect` → 8910；`structure` → 8911 |
 | `config.mode` | 自动访问 → `application-backend-v1`；手工授权 → `v-cine-worker-v1`（附 `profile`） |
+| `config.role` | 只对 `scene-detect` / `structure` 写入；镜像入口读它决定启哪个服务 |
 
 部署接口不接受挂载、环境变量与多端口。媒体与产物都走网络。
+
+角色只改端口与 `config.role`，不改镜像来源。同一个节点、同一个 Profile 可以同时有
+Worker、场景检测、结构化三个部署，请求键按角色区分。
 
 ### 两种访问模式
 
@@ -135,6 +152,10 @@ Compose 里声明 `x-v-scheduler-backend-images`。
 生产镜像 `docker/Dockerfile` 同时包含主服务与 Worker 两种模式：容器里只要存在
 `V_SCHEDULER_BACKEND_CONFIG_B64` 且 `mode=v-cine-worker-v1`，进程就按 Worker 启动
 （`/healthz`、`/scheduler/capabilities`、`/scheduler/executions/*`）。
+
+场景检测与结构化用 video-structure 镜像。该镜像的默认 `CMD` 读
+`V_SCHEDULER_BACKEND_CONFIG_B64` 的 `role` 字段：`scene-detect` 起 8910，`structure` 起 8911。
+compose 部署传 `command` 时覆盖该 `CMD`，行为不变。
 
 本地验证某个镜像可用：
 
@@ -171,11 +192,20 @@ make dev
 
 - 已验证（自动化）：调度器客户端的执行位置、部署、授权、错误映射。
 - 已验证（接口）：节点面板数据、部署时镜像来源与拒绝原因、Worker 启停、默认镜像持久化。
-- 未验证：浏览器点击流程。
-- 未验证：真实 Worker 镜像与真实 V-Scheduler 的部署联调。
+- 已验证（角色）：同一节点同一 Profile 可分别部署 Worker、场景检测、结构化；请求键按角色区分，
+  端口分别是 `worker_container_port`、8910、8911。
+- 已验证（真实 V-Scheduler + 真实节点 `192 orin nx`，人工在浏览器触发）：部署 `scene-detect`
+  容器进入 running；「检查」探 `/api/health` 返回有效。授权缺失时返回 403，补
+  `backend-deployment-access` 后通过。
+- 已验证（真实任务）：detect 与 structure 不在同一个库时，structure 返回 `70201`，
+  V-Cine 回退为带 `scenes` 提交后成功。
+- 未验证：自动访问模式（安装包声明 `x-v-scheduler-backend-images`）下的通道模式与 `/data` 卷挂载。
+- 未验证：浏览器里切换角色后镜像框立即预填的表现。
 - 已验证：Worker 模式启动、健康检查、能力声明、执行路由骨架（`internal/worker` 单测 + 本地镜像实跑）。
 - 已验证：`config/compute_scheduler.yaml` 分片在重启后可被加载（token 不用重填）。
 - 已验证：重复部署使用新 `request_key`，旧 `removed` 记录不出现在面板；新部署容器 running 且健康检查通过。
 - 已验证：手工授权下部署 `localhost/v-cine-worker:dev` 到节点 `192`，容器进入 running 且健康检查通过；
   `/scheduler/capabilities` 因无通道凭据返回 503（符合手工模式的预期）。
-- 未实现：具体的自有任务类型（场景检测与结构化不走这条链路）。
+- 未实现：v-cine Worker 的自有任务类型（场景检测与结构化不走 Worker 通道）。
+- 未实现：部署成功后自动把端点写回 `video_analysis.scene_base_url` / `structure_base_url`；
+  现在要手动选一次节点。

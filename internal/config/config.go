@@ -244,6 +244,13 @@ type ComputeSchedulerConfig struct {
 	// 已安装应用在 Compose 声明 x-v-scheduler-backend-images 时以该清单为准；
 	// 未声明时用这里的映射兜底。
 	WorkerImages map[string]string `mapstructure:"worker_images" yaml:"worker_images" json:"worker_images"`
+	// RoleImages 按角色与硬件 Profile 指定默认镜像：role -> profile -> 镜像。
+	// 角色是 worker / scene-detect / structure。同一 Profile 要跑两个服务时，
+	// 两者镜像可能不同，所以默认值必须分角色存。
+	RoleImages map[string]map[string]string `mapstructure:"role_images" yaml:"role_images" json:"role_images"`
+	// RoleImageDefaults 是「节点架构 → 镜像」的出厂默认值，供部署表单预填。
+	// 场景检测与结构化共用 video-structure 镜像；标签随架构不同。
+	RoleImageDefaults map[string]string `mapstructure:"role_image_defaults" yaml:"role_image_defaults" json:"role_image_defaults"`
 }
 
 // ==================== 主配置结构体 ====================
@@ -923,6 +930,44 @@ func Load() (*Config, error) {
 	}
 	cfg.ComputeScheduler.WorkerImages = cleanedImages
 
+	// 角色镜像同理；角色名固定，避免拼写错误把它存成无效键。
+	cleanedRoleImages := map[string]map[string]string{}
+	for role, byProfile := range cfg.ComputeScheduler.RoleImages {
+		role = strings.TrimSpace(role)
+		if role != "worker" && role != "scene-detect" && role != "structure" {
+			continue
+		}
+		cleaned := map[string]string{}
+		for profile, image := range byProfile {
+			profile = strings.TrimSpace(profile)
+			image = strings.TrimSpace(image)
+			if profile != "" && image != "" {
+				cleaned[profile] = image
+			}
+		}
+		if len(cleaned) > 0 {
+			cleanedRoleImages[role] = cleaned
+		}
+	}
+	cfg.ComputeScheduler.RoleImages = cleanedRoleImages
+
+	// 架构别名统一成 Go 的写法，界面只比对一种键。
+	cleanedDefaults := map[string]string{}
+	for arch, image := range cfg.ComputeScheduler.RoleImageDefaults {
+		arch = strings.TrimSpace(strings.ToLower(arch))
+		image = strings.TrimSpace(image)
+		switch arch {
+		case "amd64", "x86_64", "x64":
+			arch = "x86_64"
+		case "arm64", "aarch64":
+			arch = "aarch64"
+		}
+		if arch != "" && image != "" {
+			cleanedDefaults[arch] = image
+		}
+	}
+	cfg.ComputeScheduler.RoleImageDefaults = cleanedDefaults
+
 	// 11. V9/V10 迁移已完成，旧的 custom_providers / 顶层字段不再需要迁移。
 	// writeAIYaml 已显式清除这些废弃 key，确保它们不会残留在 yaml 中。
 
@@ -1020,6 +1065,10 @@ func setDefaults() {
 	viper.SetDefault("compute_scheduler.timeout_seconds", 15)
 	viper.SetDefault("compute_scheduler.app_id", "com.ictrek.v-cine")
 	viper.SetDefault("compute_scheduler.worker_container_port", 8911)
+	viper.SetDefault("compute_scheduler.role_image_defaults", map[string]string{
+		"x86_64":  "swr.cn-southwest-2.myhuaweicloud.com/ictrek/video-structure:amd_20261028_efb785b",
+		"aarch64": "swr.cn-southwest-2.myhuaweicloud.com/ictrek/video-structure:arm_20261028_efb785b",
+	})
 
 	// ---- AI ----
 	viper.SetDefault("ai.enabled", false)

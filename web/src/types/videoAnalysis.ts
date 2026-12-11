@@ -189,6 +189,8 @@ export interface VideoAnalysisWorkerRow {
   state: string
   endpoint: string
   last_error: string
+  /** worker / scene-detect / structure，来自部署配置的 role */
+  role?: string
   executors: VideoAnalysisWorkerExecutor[]
 }
 
@@ -206,6 +208,10 @@ export interface VideoAnalysisWorkerCheck {
 export interface VideoAnalysisComputeNodesPayload {
   app_id: string
   images: Record<string, string>
+  /** role -> profile -> 默认镜像，供部署表单按角色预填 */
+  role_images?: Record<string, Record<string, string>>
+  /** 节点架构 -> 出厂默认镜像（场景检测与结构化预填用） */
+  role_image_defaults?: Record<string, string>
   nodes: VideoAnalysisComputeNode[]
   nodes_error?: string
   workers: VideoAnalysisWorkerRow[]
@@ -225,8 +231,10 @@ export interface VideoAnalysisComputeSchedulerSettings {
   /** token 只回报是否已设置，永不回传明文 */
   token_set: boolean
   timeout_seconds: number
-  /** 按 Profile 的默认 Worker 镜像 */
+  /** 按 Profile 的默认 Worker 镜像（旧字段） */
   worker_images: Record<string, string>
+  /** role -> profile -> 默认镜像 */
+  role_images: Record<string, Record<string, string>>
   /** 进程内是否已有可用客户端 */
   available: boolean
 }
