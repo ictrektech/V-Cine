@@ -280,11 +280,20 @@ export default function VideoAnalysisDrawer({ open, onOpenChange, onNavigateToAI
                       const rotating = extras.length > 0
                       const dirty = isScene ? sceneDirty : structureDirty
                       const ok = isScene ? sceneOk : structureOk
-                      const nodeOptions = nodes.map((node) => ({
-                        value: isScene ? node.scene_url : node.structure_url,
-                        label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
-                        available: isScene ? node.scene_ok : node.structure_ok,
-                      }))
+                      // 列表只留可用的：该角色地址存在 + 探测通过。自管部署只有一个角色的地址。
+                      // 当前已保存的地址即使不可用也保留，否则下拉框会显示为空。
+                      const currentURL = current || ''
+                      const nodeOptions = nodes
+                        .filter((node) => {
+                          const url = isScene ? node.scene_url : node.structure_url
+                          if (!url) return false
+                          return url === currentURL || (isScene ? node.scene_ok : node.structure_ok)
+                        })
+                        .map((node) => ({
+                          value: isScene ? node.scene_url : node.structure_url,
+                          label: node.profile ? `${node.name || node.address} · ${node.profile}` : node.name || node.address,
+                          available: isScene ? node.scene_ok : node.structure_ok,
+                        }))
                       // 已保存但不在发现列表里的地址（节点已下线）也要能回选。
                       const known = new Set([...nodeOptions.map((option) => option.value), localURL])
                       const preserved = current && !known.has(current) ? [current] : []

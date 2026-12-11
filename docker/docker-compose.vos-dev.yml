@@ -68,7 +68,9 @@ services:
       - VCINE_VOS_OIDC_JWKS_URL=http://${VOS_HOST_GW_IP:-172.17.0.1}:8105/v1000/oauth2/jwks
       - VCINE_VOS_OIDC_ISSUER=/v1000/oauth2
       - VCINE_VOS_OIDC_CLIENT_ID=com.ictrek.v-cine
-      # 宿主侧视频分析服务回源拉流的地址（代码默认的服务名只适用于容器内）
+      # 视频分析回源拉流的端口来源。主机由后端自动判定：取请求的 X-Forwarded-Host / Host
+      # （浏览器访问 V-Cine 用的地址）。这里的 172.17.0.1 只在拿不到主机时才会被用到，
+      # 它是网桥网关，远端节点到不了。
       - VCINE_VIDEO_ANALYSIS_MEDIA_BASE_URL=http://${VOS_HOST_GW_IP:-172.17.0.1}:${VOS_DEV_PORT:-38086}
       # 绑 0.0.0.0 才能被容器外抓取（默认 127.0.0.1 仅容器内可达）；
       # /metrics 与 /debug/pprof 随之无鉴权暴露到 LAN，不受信网络建议 PPROF_ENABLED=0

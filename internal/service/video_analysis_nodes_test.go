@@ -96,3 +96,40 @@ func TestCheckAnalysisHealthProbesOnlyGivenAddress(t *testing.T) {
 		t.Fatalf("structure role should be ok: %v", err)
 	}
 }
+
+// 自管部署的端口由 Scheduler 分配，候选必须直接用部署端点，不能按默认端口拼。
+func TestProbeDeploymentCandidatesUsesEndpoint(t *testing.T) {
+	scene := healthServer(t, "scene-detection")
+	t.Cleanup(scene.Close)
+	structure := healthServer(t, "structure")
+	t.Cleanup(structure.Close)
+
+	candidates := ProbeDeploymentCandidates(context.Background(), []DeploymentEndpoint{
+		{ID: "dep-scene", NodeID: "node-1", Name: "192 orin nx", Profile: "jetson-orin", Role: DeploymentRoleScene, Endpoint: scene.URL},
+		{ID: "dep-structure", NodeID: "node-1", Name: "192 orin nx", Profile: "jetson-orin", Role: DeploymentRoleStructure, Endpoint: structure.URL},
+	}, 2*time.Second)
+
+	if len(candidates) != 2 {
+		t.Fatalf("candidates = %d, want 2", len(candidates))
+	}
+	if candidates[0].SceneURL != scene.URL || !candidates[0].SceneOK {
+		t.Fatalf("scene candidate = %+v, want ok on %s", candidates[0], scene.URL)
+	}
+	if candidates[0].StructureURL != "" || candidates[0].StructureOK {
+		t.Fatalf("scene candidate must not probe structure: %+v", candidates[0])
+	}
+	if candidates[1].StructureURL != structure.URL || !candidates[1].StructureOK {
+		t.Fatalf("structure candidate = %+v, want ok on %s", candidates[1], structure.URL)
+	}
+}
+
+// 未运行的部署、Worker 角色、空端点都不进候选。
+func TestProbeDeploymentCandidatesSkipsUnusable(t *testing.T) {
+	candidates := ProbeDeploymentCandidates(context.Background(), []DeploymentEndpoint{
+		{ID: "dep-worker", Role: DeploymentRoleWorker, Endpoint: "http://127.0.0.1:1"},
+		{ID: "dep-empty", Role: DeploymentRoleScene, Endpoint: ""},
+	}, time.Second)
+	if len(candidates) != 0 {
+		t.Fatalf("candidates = %+v, want none", candidates)
+	}
+}

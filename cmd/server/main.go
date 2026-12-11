@@ -120,6 +120,22 @@ func main() {
 		"https://tauri.localhost",
 	}, cfg.App.CORSOrigins...)
 
+	// 记录外部访问用的主机：容器内看不到宿主地址，远端节点回源拉流时要用它。
+	// 必须最先注册：Gin 的 r.Use 只对之后注册的路由生效。
+	// 容器/网关后面时 Host 常被改写成上游地址，优先用 X-Forwarded-Host。
+	r.Use(func(c *gin.Context) {
+		host := c.Request.Header.Get("X-Forwarded-Host")
+		if host == "" {
+			host = c.Request.Host
+		}
+		// 多级代理用逗号分隔，取最左边那个（最接近浏览器）。
+		if first, _, found := strings.Cut(host, ","); found {
+			host = first
+		}
+		service.SetObservedMediaHost(host)
+		c.Next()
+	})
+
 	// RED 指标中间件：请求计数、延迟直方图、在途请求（/metrics 由内部端口暴露，不挂主路由）
 	r.Use(middleware.PrometheusMiddleware())
 	r.Use(middleware.CORS(corsOrigins...))
@@ -288,13 +304,6 @@ func main() {
 
 	// WebSocket路由（需要认证）
 	r.GET("/api/ws", jwtMiddleware, handlers.WS.HandleWebSocket)
-
-	// 记录浏览器访问用的主机头：容器内看不到宿主地址，远端节点回源拉流时要用它。
-	// 必须挂在根路由上：admin 等分组是独立注册的，挂在 /api 组覆盖不到。
-	r.Use(func(c *gin.Context) {
-		service.SetObservedMediaHost(c.Request.Host)
-		c.Next()
-	})
 
 	// 需要认证的路由
 	api := r.Group("/api")

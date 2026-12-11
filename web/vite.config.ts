@@ -14,7 +14,8 @@ const base = process.env.VITE_BASE || '/'
 const basePath = base.startsWith('/') ? base.replace(/\/+$/, '') : ''
 const apiProxy = {
   target: apiProxyTarget,
-  changeOrigin: true,
+  // 不改写 Host：后端要用它推断「远端节点回源拉流」的地址（容器内看不到宿主地址）。
+  changeOrigin: false,
   ws: true, // 支持WebSocket代理
 }
 const proxy: Record<string, ProxyOptions> = {

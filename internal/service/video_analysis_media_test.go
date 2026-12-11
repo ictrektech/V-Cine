@@ -200,3 +200,31 @@ func TestSubmitDetectJobSendsReachableMediaURL(t *testing.T) {
 		t.Fatalf("node received %q, want %q", received, want)
 	}
 }
+
+// 容器里看不到宿主地址：观测到的对外主机优先于按目标探测的出口 IP。
+func TestPlanMediaBasePrefersObservedHost(t *testing.T) {
+	SetObservedMediaHost("10.144.144.232:1182")
+	t.Cleanup(func() { observedHost.Store(nil) })
+	if got := observedMediaHost(); got != "10.144.144.232" {
+		t.Fatalf("observed host = %q, want 10.144.144.232", got)
+	}
+
+	// 配的是网桥网关：判定不可远端使用，主机换成观测值，端口沿用。
+	plan := PlanMediaBase("http://172.17.0.1:38086", 0, []string{"http://10.144.144.192:42368"})
+	if plan.Manual != "" || plan.Port != 38086 || plan.Host != "10.144.144.232" {
+		t.Fatalf("plan = %+v, want host=10.144.144.232 port=38086", plan)
+	}
+}
+
+// 回环、网桥、localhost 都不进观测值。
+func TestSetObservedMediaHostRejectsLocalAddresses(t *testing.T) {
+	observedHost.Store(nil)
+	t.Cleanup(func() { observedHost.Store(nil) })
+	for _, raw := range []string{"127.0.0.1:8080", "172.17.0.1:38086", "localhost:38086", "", ":8080"} {
+		SetObservedMediaHost("sl.example.com")
+		SetObservedMediaHost(raw)
+		if got := observedMediaHost(); got != "sl.example.com" {
+			t.Fatalf("%q 被当成对外主机：%q", raw, got)
+		}
+	}
+}

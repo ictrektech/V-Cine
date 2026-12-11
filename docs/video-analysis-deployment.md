@@ -284,11 +284,20 @@ video_analysis:
 - 场景描述（describe）跟随 structure job 所在节点，不会另选节点。
 - `max_concurrent` 是 V-Cine 侧同时在跑的整个任务数，与节点数量无关。多节点不调大它不会提速。
 
-**跨机前提**：每个节点都必须能访问媒体源地址。默认零配置：
+**跨机前提**：每个节点都必须能访问媒体源地址。默认零配置，地址自动判定。
 
-- 配了远端节点（候选里出现 IP 字面量）时，V-Cine 向该节点做一次 UDP 选路，取本机出口 IP，把媒体源地址的主机换成它，端口沿用 `media_base_url` 里的端口（或 `media_base_port`）。多网卡、多网段按节点各自计算。
-- `media_base_url` 本身已是远端可达的 IP 时原样使用，不自动替换。
-- 只有本机分析服务时不替换，仍用 compose 服务名互访。
+媒体源主机按下面的顺序取，端口统一沿用 `media_base_url` 里的端口（或 `media_base_port`）：
+
+1. `media_base_url` 本身已是远端可达的地址时原样使用，不替换。
+2. 取最近一次请求的 `X-Forwarded-Host`，没有就取 `Host`，也就是浏览器访问 V-Cine
+   用的那个地址。多级代理时取最左边一个。回环、`localhost`、`172.17.0.1` 不采纳，
+   它们是容器自己的视角，远端到不了。
+3. 都拿不到时退回「向目标节点做一次 UDP 选路得到的本机出口 IP」。容器里这个值是
+   容器自己的网桥地址，远端通常到不了。
+4. 只有本机分析服务时不替换，仍用 compose 服务名互访。
+
+第 3 步的结果远端拉不到时会报 `ffprobe 失败 … Connection timed out`。这时才需要手动
+指定 `media_base_url`：写成节点能访问到的宿主地址，例如 `http://<宿主地址>:38086`。
 
 需要换端口时才填：
 
@@ -333,8 +342,112 @@ VCINE_VIDEO_ANALYSIS_MEDIA_BASE_URL=http://192.168.1.10:8080
 
 规则：
 
-- 选项来自 V-Scheduler 节点清单，显示「节点名 · 硬件 Profile」和地址；点「发现节点」逐节点探测 `/api/health`，没装对应服务的节点列出但不可选。
+- 选项来自两处：V-Scheduler 节点清单（按安装默认端口探测）与本应用自管的部署（直接用部署端点）。
+- 点「发现节点」逐项探测 `/api/health`。**只列可用的**：该角色地址存在且探测通过。
+  当前已保存的地址即使不可用也保留一项，否则下拉框会为空。
 - 本地节点地址存在 `scene_local_url` / `structure_local_url`。旧配置没有这两个键时默认取主地址，所以选远端节点后本地选项不会消失。
 - 已保存但不在清单里的地址（节点已下线）也会作为一项列出，避免被静默替换。
 - 地址改过还没保存时徽标显示「待保存」，不沿用它之前的探测结果。
 - `scene_base_urls` / `structure_base_urls` 里手写的附加节点不会被清掉：选「顺序轮转」时与探测到的节点合并。
+
+### 在节点管理里部署场景检测与结构化
+
+节点已在 V-Scheduler 里时用这条路线，不用登录节点。V-Cine 会调
+`POST /backend-deployments` 起容器，端口由 Scheduler 分配。
+
+节点管理（`/admin?drawer=compute-nodes`）→ 部署节点 → 角色。角色决定容器端口与
+`config.role`。
+
+| 角色 | 容器端口 |
+|---|---|
+| `v-cine Worker` | `worker_container_port`（默认 8911） |
+| `场景检测` | 8910 |
+| `视频结构化` | 8911 |
+
+镜像按下面的顺序取，选中角色后表单会预填，一般可以直接部署：
+
+1. 表单手填值。
+2. `compute_scheduler.role_images[角色][Profile]`。在表单勾选「记为默认值」就写到这里。
+3. `worker_images[Profile]`（只对 Worker 角色）。
+4. V-Scheduler 授权清单里的该 Profile 镜像。
+5. 架构默认镜像 `compute_scheduler.role_image_defaults[架构]`（只对视频分析角色）。
+   出厂值指向 video-structure 的发布镜像。
+
+video-structure 镜像的默认 `CMD` 读 `V_SCHEDULER_BACKEND_CONFIG_B64` 的 `role` 字段，
+据此启动 `scene-detect` 或 `structure`。镜像没有该变量时以退出码 1 结束并打印原因。
+
+**地址不用手抄**：「视频分析」的「发现节点」会把本应用自管的部署列成候选，
+地址就是部署端点。端口由 V-Scheduler 从 42000–42999 分配，不是 48910 / 48911。
+不可用的候选不显示；当前已保存的地址即使不可用也留着，便于看出来在用什么。
+
+**detect 与 structure 不共享数据库**
+
+两个部署各自一个容器、各自一个卷，所以 structure 查不到 detect 的 `detect_job_id`。
+它返回 `70201 JOB_NOT_FOUND`，V-Cine 随即改成「带 scenes 提交」并重试一次。
+功能正常，代价是每个任务多一次失败提交。
+
+**已知限制**
+
+- 手工授权模式下 Scheduler 不挂 `/data` 卷：容器重建后 jobs 表丢失，正在轮询的任务会 404。
+- 「检查」按角色选健康接口：视频分析角色探 `/api/health`，Worker 探 `/healthz`。
+  video-structure 把 status 放在统一响应信封的 `data` 里，探测同时认两种形状。
+
+### 在无 VOS 的机器上部署（手工 compose）
+
+节点不在 V-Scheduler 里、或不想给它装 Scheduler 时，用这条路线。仓库里有现成的
+[`docker/compute-node.yml`](../docker/compute-node.yml)，两个服务跑在同一个 `data` 卷上
+（jobs 表与 Huey 队列是同一个 SQLite，structure 靠 `detect_job_id` 读 detect 写的行）。
+有 VOS 的机器也可以装 `com.ictrek.video-structure` 应用包。
+
+**1. 取镜像引用**
+
+用该架构安装包 `.env` 里的 `VIDEO_STRUCTURE_ARM_IMAGE` / `VIDEO_STRUCTURE_AMD_IMAGE`。
+打包脚本从飞书表按架构解析（`ARM_without_cuda` / `AMD_with_mxn100`，组件列
+`video-structure`），tag 形如 `arm_20260908_1a2b3c4`，不要自己拼。
+
+**2. 在远端节点起容器**
+
+```bash
+mkdir -p logs/detect logs/structure
+VIDEO_STRUCTURE_IMAGE=<上一步的镜像> docker compose -f compute-node.yml up -d
+curl -s http://127.0.0.1:48910/api/health
+curl -s http://127.0.0.1:48911/api/health
+```
+
+**3. 在 V-Cine 配地址**
+
+```yaml
+video_analysis:
+  enabled: true
+  scene_base_url: "http://192.168.1.21:48910"
+  scene_base_urls: ["http://192.168.1.22:48910"]     # 可选，轮转
+  structure_base_url: "http://192.168.1.21:48911"
+  structure_base_urls: ["http://192.168.1.22:48911"]
+  source_token: "<随机串>"
+  max_concurrent: 6
+```
+
+远端节点的前提与不需要项：
+
+| 需要 | 不需要 |
+|---|---|
+| docker + 能拉镜像仓库 | 不需要 VOS、不需要 V-Scheduler |
+| 48910/48911 对 V-Cine 可达 | 不需要挂媒体目录（视频由 V-Cine 走 http 提供） |
+| 能反连 V-Cine 的媒体端口（默认 38080） | 不需要共享文件系统 |
+| describe 由服务端跑时：可达的 OpenAI 兼容端点 | — |
+
+- `source_token` 留空时内部媒体源只靠内网隔离（`middleware.AnalysisSourceToken`），
+  跨机部署建议填上。
+- `media_base_port` 一般不用填：主机自动判定（顺序见上文「跨机前提」），端口沿用
+  `media_base_url`。不用把宿主 IP 或端口写进配置。
+- describe 谁来跑：远端没有 VOS 就没有 `v-scheduler` 网关。要么在 V-Cine 里配
+  `ai.scene_describe_ai.model` 让 V-Cine 自己扇出（远端完全不需要模型），要么把
+  `compute-node.yml` 的 `LLM_BASE_URL` 指到远端可达的端点。
+- detect 与 structure 请装在同一台：structure 默认优先提交到 detect 所在节点
+  （要读同一个 SQLite），切到别的节点时回退成「带 scenes 提交」，功能仍可用但多一次重试。
+
+**4. 联调**
+
+建一个分析任务，任务行的 `detect_job_base` / `structure_job_base` 应落在该节点。
+没配 V-Scheduler 时设置抽屉的「节点」下拉框为空（`/available-nodes` 返回 503），
+手写的地址会作为一项列出，但没有健康徽标。

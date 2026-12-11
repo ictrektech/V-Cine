@@ -119,3 +119,68 @@ func CheckAnalysisHealth(ctx context.Context, baseURL string, scene bool, timeou
 	}
 	return client.CheckStructureHealth(ctx)
 }
+
+// DeploymentEndpoint 是 v-cine 自己部署出来的一个服务端点。
+type DeploymentEndpoint struct {
+	ID       string
+	NodeID   string
+	Name     string
+	Address  string
+	Profile  string
+	Role     string
+	Endpoint string
+}
+
+// ProbeDeploymentCandidates 把自管部署当成候选节点。
+//
+// Scheduler 分配的宿主端口不是安装默认的 48910 / 48911，所以不能按「节点地址 + 默认端口」
+// 拼地址；这里直接用部署端点，一个部署只探自己那个角色。
+func ProbeDeploymentCandidates(ctx context.Context, deployments []DeploymentEndpoint, timeout time.Duration) []VideoAnalysisNodeCandidate {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	out := make([]VideoAnalysisNodeCandidate, 0, len(deployments))
+	var wg sync.WaitGroup
+	for _, deployment := range deployments {
+		deployment := deployment
+		endpoint := strings.TrimRight(strings.TrimSpace(deployment.Endpoint), "/")
+		if endpoint == "" || (deployment.Role != DeploymentRoleScene && deployment.Role != DeploymentRoleStructure) {
+			continue
+		}
+		candidate := VideoAnalysisNodeCandidate{
+			NodeID: deployment.ID, Name: deployment.Name, Address: deployment.Address,
+			Status: "deployed", Profile: deployment.Profile,
+		}
+		if deployment.Role == DeploymentRoleScene {
+			candidate.SceneURL = endpoint
+		} else {
+			candidate.StructureURL = endpoint
+		}
+		out = append(out, candidate)
+		wg.Add(1)
+		idx := len(out) - 1
+		go safego.Run(func() {
+			defer wg.Done()
+			probeCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			var err error
+			if deployment.Role == DeploymentRoleScene {
+				_, err = CheckAnalysisHealth(probeCtx, endpoint, true, timeout)
+				if err != nil {
+					out[idx].SceneError = err.Error()
+				} else {
+					out[idx].SceneOK = true
+				}
+			} else {
+				_, err = CheckAnalysisHealth(probeCtx, endpoint, false, timeout)
+				if err != nil {
+					out[idx].StructureErr = err.Error()
+				} else {
+					out[idx].StructureOK = true
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return out
+}

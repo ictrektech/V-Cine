@@ -91,10 +91,7 @@ func SetObservedMediaHost(hostport string) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	if host == "" {
-		return
-	}
-	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+	if !usableObservedHost(host) {
 		return
 	}
 	if prev := observedHost.Load(); prev == nil || *prev != host {
@@ -102,6 +99,21 @@ func SetObservedMediaHost(hostport string) {
 		fmt.Printf("[media-source] observed external host: %s\n", host)
 	}
 	observedHost.Store(&host)
+}
+
+// usableObservedHost 判断一个主机能不能放进远端回源地址。
+// 回环、未指定、docker 网桥网关与 localhost 都不行：那是容器自己的视角。
+func usableObservedHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		// 域名：交给远端自己解析。
+		return true
+	}
+	return !ip.IsLoopback() && !ip.IsUnspecified() && host != dockerBridgeGateway
 }
 
 // observedMediaHost 返回观测到的对外主机；没有则返回空字符串。
