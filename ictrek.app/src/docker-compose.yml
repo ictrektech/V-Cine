@@ -1,3 +1,8 @@
+# 本应用可部署到分节点的后端镜像，按 V-Scheduler 硬件 Profile 索引。
+# package.sh 从 VIDEO_STRUCTURE_AMD_IMAGE / VIDEO_STRUCTURE_ARM_IMAGE 渲染；
+# 留空（{}）时退回授权清单模式，不影响只有 Worker 的部署。
+x-v-scheduler-backend-images: ${V_SCHEDULER_BACKEND_IMAGES}
+
 services:
   nowen-video-amd:
     &nowen-video-base

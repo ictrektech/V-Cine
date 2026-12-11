@@ -168,6 +168,26 @@ VCINE_VIDEO_AMD_IMAGE="$(latest_image_for_sheet AMD_with_cuda amd_)"
 VCINE_VIDEO_ARM_IMAGE="$(latest_image_for_sheet ARM_without_cuda arm_)"
 VCINE_VIDEO_L4T_IMAGE="$(latest_image_for_sheet l4t l4t_)"
 
+# 视频分析后端（video-structure）镜像：由打包人显式传入，不从飞书猜测。
+# 未传时声明为空对象，调度器按授权清单校验，行为与以前一致。
+VIDEO_STRUCTURE_AMD_IMAGE="${VIDEO_STRUCTURE_AMD_IMAGE:-}"
+VIDEO_STRUCTURE_ARM_IMAGE="${VIDEO_STRUCTURE_ARM_IMAGE:-}"
+V_SCHEDULER_BACKEND_IMAGES="$(python3 - "${VIDEO_STRUCTURE_AMD_IMAGE}" "${VIDEO_STRUCTURE_ARM_IMAGE}" <<'PY'
+import json
+import sys
+
+amd, arm = sys.argv[1].strip(), sys.argv[2].strip()
+images = {}
+for profile in ("amd-cpu", "amd-cuda"):
+    if amd:
+        images[profile] = amd
+for profile in ("arm-cpu", "arm-cuda", "jetson-orin", "jetson-thor", "dgx-spark"):
+    if arm:
+        images[profile] = arm
+print(json.dumps(images, separators=(",", ":")))
+PY
+)"
+
 rm -rf "${STAGE_DIR}" "${PACKAGE_ROOT}"
 mkdir -p "${STAGE_DIR}" "${PACKAGE_ROOT}"
 trap 'rm -rf "${STAGE_DIR}" "${PACKAGE_ROOT}"' EXIT
@@ -178,6 +198,7 @@ cat > "${STAGE_DIR}/.env" <<EOF
 VCINE_VIDEO_AMD_IMAGE=${VCINE_VIDEO_AMD_IMAGE}
 VCINE_VIDEO_ARM_IMAGE=${VCINE_VIDEO_ARM_IMAGE}
 VCINE_VIDEO_L4T_IMAGE=${VCINE_VIDEO_L4T_IMAGE}
+V_SCHEDULER_BACKEND_IMAGES=${V_SCHEDULER_BACKEND_IMAGES}
 EOF
 
 python3 - "${SRC_DIR}" "${STAGE_DIR}" "${APP_VERSION}" <<'PY'
