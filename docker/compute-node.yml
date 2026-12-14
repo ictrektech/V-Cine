@@ -1,0 +1,93 @@
+# ============================================================
+# 视频分析算力节点（场景检测 + 视频结构化）
+#
+# 用途：在一台没有 VOS 的机器上单独跑这两个服务，由 V-Cine 通过
+# scene_base_url / structure_base_url 直连。V-Cine 不部署它们，只配地址。
+#
+# 用法（在远端节点上）：
+#   mkdir -p logs/detect logs/structure
+#   export VIDEO_STRUCTURE_IMAGE=<该架构安装包 .env 里的 VIDEO_STRUCTURE_ARM_IMAGE 或 _AMD_IMAGE>
+#   docker compose -f compute-node.yml up -d
+#
+# 要点：
+#   - 两个容器必须同宿主、共用 data 卷：jobs 表与 Huey 队列是同一个 SQLite，
+#     structure 通过 detect_job_id 直接读 detect 写进去的行。拆开即失效。
+#   - 媒体由 V-Cine 通过 http(s) 提供（/internal/video-analysis/source/:id），
+#     所以这里不挂媒体目录；DATA_BASE_PATH 只在调用方传本地路径时生效。
+#   - 宿主端口默认 48910 / 48911，要与 V-Cine 里配的地址一致。
+#   - describe 若由服务端跑（V-Cine 未配 ai.scene_describe_ai.model），
+#     LLM_BASE_URL 必须指向本机可达的 OpenAI 兼容端点；远端没有 VOS 就没有
+#     v-scheduler 网关。LLM_API_KEY 对 v-scheduler 网关必须留空。
+# ============================================================
+
+name: video-structure
+
+x-service: &service
+  image: ${VIDEO_STRUCTURE_IMAGE:?set VIDEO_STRUCTURE_IMAGE to the install package image for this arch}
+  restart: unless-stopped
+  pull_policy: always
+  user: "0:0"
+  environment: &env
+    APP_ENV: prod
+    TZ: ${TZ:-Asia/Shanghai}
+    DATA_BASE_PATH: /photos
+    STAGING_BASE_PATH: /data/video-structure-cache
+    STAGING_TTL_SEC: "604800"
+    # 限制 OpenMP 线程池，避免 OpenCV/scenedetect 创建数百个 idle 线程
+    OMP_NUM_THREADS: "1"
+    OPENCV_OPENMP_NUM_THREADS: "1"
+
+services:
+  detect:
+    <<: *service
+    container_name: video-structure-detect
+    environment:
+      <<: *env
+      APP_PORT: "8910"
+      VIDEO_DETECT_SCALE_WIDTH: "640"
+      VIDEO_DECODE_THREADS: "0"
+    # HUEY_WORKERS 环境变量无效（run_worker 只认 --workers），并发由这里决定
+    command: ["bash", "-c", "set -e; scene-detect-worker --workers 2 & exec scene-detect"]
+    ports:
+      - "${VIDEO_STRUCTURE_DETECT_PORT:-48910}:8910"
+    volumes:
+      - data:/app/data
+      - staging:/data/video-structure-cache
+      - ./logs/detect:/app/log
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8910/api/health',timeout=5)\" > /dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  structure:
+    <<: *service
+    container_name: video-structure
+    environment:
+      <<: *env
+      APP_PORT: "8911"
+      VIDEO_GRID_FFMPEG_THREADS: "0"
+      LLM_BASE_URL: "${LLM_BASE_URL:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL_NAME: "${LLM_MODEL_NAME:-}"
+      LLM_MAX_CONCURRENCY: "${LLM_MAX_CONCURRENCY:-20}"
+      LLM_REQUEST_TIMEOUT: "${LLM_REQUEST_TIMEOUT:-120}"
+    command: ["bash", "-c", "set -e; structure-worker --workers 2 & exec structure"]
+    ports:
+      - "${VIDEO_STRUCTURE_PORT:-48911}:8911"
+    volumes:
+      # 必须与 detect 是同一个卷
+      - data:/app/data
+      - staging:/data/video-structure-cache
+      - ./logs/structure:/app/log
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8911/api/health',timeout=5)\" > /dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  data:
+  staging:
