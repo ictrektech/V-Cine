@@ -245,6 +245,10 @@ assert "VCINE_APP_WEB_BASE_PATH" in compose, "missing VOS web base path env"
 assert "VCINE_DATABASE_HOST" in compose and "pgv" in compose, "missing pgv database host"
 assert "38085" in compose, "missing host port mapping"
 assert "vos_default" in compose and "external: true" in compose, "missing VOS network"
+compose_doc = yaml.safe_load(compose)
+for name, svc in compose_doc["services"].items():
+    assert svc.get("pull_policy") == "missing", f"{name}: pull_policy must be missing for offline start"
+    assert svc.get("restart") == "unless-stopped", f"{name}: restart must be unless-stopped"
 routers = (stage / "routers.yml").read_text()
 for expected in ("kind: page", "iframe-src: /app/com.ictrek.v-cine/", "entry-point: true", "embed: true"):
     assert expected in routers, f"missing router field {expected}"

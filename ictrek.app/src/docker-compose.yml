@@ -8,7 +8,9 @@ services:
     &nowen-video-base
     image: ${VCINE_VIDEO_AMD_IMAGE}
     restart: unless-stopped
-    pull_policy: always
+    # 断网冷启动复用本地镜像；首次安装/升级由 VOS 侧先行导入目标镜像。
+    # 固定 missing（不用 always）：always 会在无网时拉镜像失败导致应用起不来。
+    pull_policy: missing
     user: "0:0"
     networks:
       vos_default:
