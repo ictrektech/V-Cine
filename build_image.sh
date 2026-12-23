@@ -1,4 +1,16 @@
 #!/usr/bin/env bash
+# VAI build notification (managed by vai/apps/tools/build-notify)
+if [[ "${BASH_SOURCE[0]}" == "$0" && -z "${GITHUB_ACTIONS:-}${VAI_BUILD_ACTIVE:-}" ]]; then
+  _vai_notify="$(dirname "${BASH_SOURCE[0]}")/.github/vai_notify.py"
+  case " $* " in
+    *" --help "*|*" -h "*|*" --list "*|*" --dry-run "*|*" --no-feishu "*) ;;
+    *) if [[ -f "$_vai_notify" ]] && command -v python3 >/dev/null; then
+         exec python3 -I "$_vai_notify" "$BASH" "$0" "$@"
+       fi ;;
+  esac
+  unset _vai_notify
+fi
+# End VAI build notification
 # Build the v-cine image from source, push it to the ictrek SWR registry
 # under a unique arch tag (<平台>_<日期>_<githash>, e.g. amd_20260909_1a2b3c4),
 # and record that tag in the shared Feishu spreadsheet (read side:

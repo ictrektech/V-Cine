@@ -192,3 +192,9 @@ python3 scripts/nowen_media_search stats
 ## API 文档
 
 VOS 侧栏 → API 文档提供身份、Key 创建/查看/撤销/删除、异步任务和完整 HTTP 字段目录；[中文参考](docs/api-reference.zh.md)、[English reference](docs/api-reference.en.md)。目录从实际 Gin 注册和处理器生成：`python3 scripts/generate-api-reference.py`。个人 Key 列表可重新返回完整 Key，不能将其描述为仅显示一次。本文档源码随下次发版进入应用，本轮不更新镜像。
+
+### VAI build notifications
+
+GitHub Actions reports completed builds to the VAI Feishu group using repository secrets `FEISHU_APP_ID`, `FEISHU_APP_SECRET` and `VAI_FEISHU_CHAT_ID`. Failures include job and step details when available, plus a link to the run. VOS store publication is reported separately by vos-publisher.
+
+For image builds, sync `.github/vai_notify.py` with the source and install Python 3. The build host uses `~/.feishu.json` and resolves the unique VAI group unless `VAI_FEISHU_CHAT_ID` is set. Notification failures preserve the build exit code. Covered scripts: `build_image.sh`.
