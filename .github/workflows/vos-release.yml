@@ -73,7 +73,7 @@ jobs:
             git push origin "$PUBLIC_TAG"
           fi
           gh release create "$PUBLIC_TAG" "ictrek.app/dist/v-cine_${VERSION}_pull.tar" \
-            --verify-tag --prerelease --title "v${VERSION}" --notes-file release-notes.md
+            --verify-tag --latest --title "v${VERSION}" --notes-file release-notes.md
       - name: Pass the release version to the store
         id: store_version
         run: |
